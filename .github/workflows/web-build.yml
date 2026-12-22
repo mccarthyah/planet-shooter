@@ -167,6 +167,28 @@ jobs:
           gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
             -F body=@/tmp/report.md >/dev/null || true
 
+      - name: Report build contents (temporary)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo 'Web build contents:'
+            echo '```'
+            ls -R build/web
+            echo '--- build.json ---'
+            cat build/web/build.json
+            echo '--- tags in index.html ---'
+            grep -o '<link[^>]*>\|<script[^>]*>\|<meta[^>]*>' build/web/index.html | head -30
+            echo '--- config ---'
+            grep -o 'const GODOT_CONFIG = {[^;]*}' build/web/index.html
+            echo '--- first lines ---'
+            sed -n '1,10p' build/web/index.html
+            echo '```'
+          } > /tmp/report2.md
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -F body=@/tmp/report2.md >/dev/null || true
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

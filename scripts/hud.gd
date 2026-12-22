@@ -53,6 +53,9 @@ var _card_perks: Array[Label] = []
 
 
 func _ready() -> void:
+	# Belt and braces: Godot enables _input automatically for overridden
+	# virtuals, but the card screen is unplayable without it.
+	set_process_input(true)
 	var root := Control.new()
 	root.name = "Root"
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -185,6 +188,12 @@ func update_trees(guns: int, engine: int, hull: int) -> void:
 ## True while the level-up cards are on screen (the world is frozen then).
 func is_choosing() -> bool:
 	return _choosing
+
+
+## Screen rectangle of one of the level-up cards (used for hit-testing and by
+## the self-test).
+func choice_card_rect(index: int) -> Rect2:
+	return _card_rect(index)
 
 
 ## Shows the level-up screen with one card per entry of [param cards] (the

@@ -256,6 +256,24 @@ func _process(delta: float) -> void:
 		_check("picking a card spends the level", _player.tree_level(Upgrades.Branch.HULL) == 1)
 		_check("the choice screen closes after the pick", not bool(_game.get("_choosing")))
 
+		# --- the cards answer to real input events ---------------------------
+		_game.set("_pending_level_ups", 1)
+		_game.call("_begin_choice")
+		var number_key := InputEventKey.new()
+		number_key.keycode = KEY_3
+		number_key.pressed = true
+		_hud.call("_input", number_key)
+		_check("a number key picks that card", not bool(_game.get("_choosing")))
+
+		_game.set("_pending_level_ups", 1)
+		_game.call("_begin_choice")
+		var tap := InputEventScreenTouch.new()
+		tap.index = 0
+		tap.pressed = true
+		tap.position = _hud.choice_card_rect(1).get_center()
+		_hud.call("_input", tap)
+		_check("tapping a card picks it", not bool(_game.get("_choosing")))
+
 		# --- five levels in one tree unlock its unique perk ------------------
 		_player.reset(_player.surface_dir, _game.planet_radius)
 		var base_health := _player.max_health

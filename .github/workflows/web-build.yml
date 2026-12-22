@@ -155,7 +155,12 @@ jobs:
           {
             echo 'Headless self-test / export diagnostics:'
             echo '```'
-            if [ -f /tmp/test.log ]; then tail -n 120 /tmp/test.log; fi
+            echo '--- first errors ---'
+            if [ -f /tmp/test.log ]; then grep -m 40 -E 'SCRIPT ERROR|Parse Error|Failed to load' /tmp/test.log || true; fi
+            echo '--- smoke checks ---'
+            if [ -f /tmp/test.log ]; then grep -E '^\[SMOKE\]' /tmp/test.log | head -120 || true; fi
+            echo '--- log tail ---'
+            if [ -f /tmp/test.log ]; then tail -n 80 /tmp/test.log; fi
             echo '--- export log (tail) ---'
             if [ -f /tmp/export.log ]; then tail -n 60 /tmp/export.log; fi
             echo '--- files in the export ---'

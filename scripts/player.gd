@@ -213,6 +213,18 @@ func step(delta: float) -> void:
 		_fire()
 
 
+## The height field this actor walks on. [Game] hands it over when it spawns one,
+## and every transform is placed on top of whatever the ground is doing there.
+var terrain: Terrain = null
+
+
+## Ground height under the actor right now (0 when no terrain is attached, which
+## is what the unit tests use when they place an actor by hand).
+func ground_height() -> float:
+	if terrain == null:
+		return 0.0
+	return terrain.height_at(surface_dir)
+
 ## Drops the ship at [param dir] without moving it under its own power - used by
 ## [Game] after terrain has pushed it out of a rock.
 func place(dir: Vector3) -> void:
@@ -467,7 +479,8 @@ func _face(target: Vector3, delta: float) -> void:
 
 
 func _apply_transform() -> void:
-	global_transform = Transform3D(SphereMath.orient(surface_dir, facing), surface_dir * radius)
+	var ground := surface_dir * (radius + ground_height())
+	global_transform = Transform3D(SphereMath.orient(surface_dir, facing), ground)
 
 
 func _fire() -> void:

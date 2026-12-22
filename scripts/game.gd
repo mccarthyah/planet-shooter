@@ -316,15 +316,11 @@ func _start_run() -> void:
 
 
 func _configure_world() -> void:
-	# Rock layout first: everything else (spawns, the player's landing spot) is
-	# positioned around it.
-	_terrain.build(planet_radius)
-
-	# Keep the meshes in sync with the single source of truth: planet_radius.
-	var planet_mesh := _planet.mesh as SphereMesh
-	if planet_mesh != null:
-		planet_mesh.radius = planet_radius
-		planet_mesh.height = planet_radius * 2.0
+	# The terrain builds the relief and hands back a displaced planet mesh, so the
+	# hills you see are exactly the hills everything collides with. It has to run
+	# before anything is placed on the surface.
+	_terrain.build(planet_radius, _terrain.layout_seed, _planet)
+	_player.terrain = _terrain
 
 	var star_mesh := _starfield.mesh as SphereMesh
 	if star_mesh != null:
@@ -400,12 +396,16 @@ func _step_bullets(delta: float) -> void:
 			_block_on_terrain(bullet)
 
 
-## A shot that ran into a rock stops there. The test uses the arc it swept, so
-## nothing gets through a rock by being fast.
+## A shot that ran into a rock - or into a cliff steeper than it can climb - stops
+## there. The rock test uses the arc it swept, so nothing gets through by being
+## fast.
 func _block_on_terrain(bullet: Bullet) -> void:
 	if not bullet.alive:
 		return
 	if _terrain.blocks_arc(bullet.previous_dir, bullet.surface_dir):
+		bullet.alive = false
+		return
+	if _terrain.blocks_bullet_path(bullet.previous_dir, bullet.surface_dir):
 		bullet.alive = false
 
 
@@ -422,6 +422,7 @@ func _fire_enemy_shot(at_dir: Vector3, heading: Vector3) -> void:
 	var spawn_dir := SphereMath.advance_dir(at_dir, heading, 1.0 / maxf(planet_radius, 1.0))
 	var bullet := BULLET_SCENE.instantiate() as Bullet
 	_entities.add_child(bullet)
+	bullet.terrain = _terrain
 	bullet.set_hostile(true)
 	bullet.speed = enemy_bullet_speed
 	bullet.lifetime = enemy_bullet_lifetime
@@ -567,6 +568,7 @@ func _spawn_enemy() -> void:
 func _spawn_enemy_of_kind(kind: Enemy.Kind, spawn_dir: Vector3) -> Enemy:
 	var enemy := ENEMY_SCENE.instantiate() as Enemy
 	_entities.add_child(enemy)
+	enemy.terrain = _terrain
 	enemy.apply_kind(kind)
 	enemy.setup(spawn_dir, planet_radius, _enemy_speed_multiplier())
 	enemy.set_tier(_enemy_health_bonus(), _roll_elite())
@@ -616,6 +618,7 @@ func _spawn_boss() -> void:
 	)
 	var boss := BOSS_SCENE.instantiate() as Boss
 	_entities.add_child(boss)
+	boss.terrain = _terrain
 	var grade := maxi(floori(float(_wave) / float(boss_every_waves)), 1) - 1
 	boss.setup(
 		_terrain.free_dir(spawn_dir, 2.0),
@@ -674,6 +677,7 @@ func _spawn_pickup() -> void:
 	var spawn_dir := SphereMath.advance_dir(_player.surface_dir, bearing, arc / maxf(planet_radius, 1.0))
 	var pickup := PICKUP_SCENE.instantiate() as Pickup
 	_entities.add_child(pickup)
+	pickup.terrain = _terrain
 	pickup.setup(_roll_pickup_kind(), _terrain.free_dir(spawn_dir, 0.7), planet_radius)
 	_pickups.append(pickup)
 
@@ -841,6 +845,7 @@ func _sync_satellites() -> void:
 	while _satellites.size() < wanted:
 		var drone := SATELLITE_SCENE.instantiate() as Satellite
 		_entities.add_child(drone)
+		drone.terrain = _terrain
 		drone.setup(float(_satellites.size()) * TAU / float(slots), planet_radius)
 		_satellites.append(drone)
 	while _satellites.size() > wanted:
@@ -873,6 +878,7 @@ func _drop_experience(at_dir: Vector3, amount: int) -> void:
 		return
 	var orb := PICKUP_SCENE.instantiate() as Pickup
 	_entities.add_child(orb)
+	orb.terrain = _terrain
 	orb.setup(Pickup.Kind.EXPERIENCE, _terrain.free_dir(at_dir, 0.4), planet_radius, amount)
 	_pickups.append(orb)
 
@@ -965,6 +971,7 @@ func _spawn_bullet_at(direction: Vector3, from_dir: Vector3, pierce: int) -> voi
 	var spawn_dir := SphereMath.advance_dir(from_dir, direction, 0.9 / maxf(planet_radius, 1.0))
 	var bullet := BULLET_SCENE.instantiate() as Bullet
 	_entities.add_child(bullet)
+	bullet.terrain = _terrain
 	bullet.setup(spawn_dir, direction, planet_radius)
 	bullet.pierce = pierce
 	_bullets.append(bullet)

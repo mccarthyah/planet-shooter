@@ -1,23 +1,31 @@
 class_name Terrain
 extends Node3D
 
-## Rocky outcrops scattered across the planet surface. They are solid: they block
-## bullets and they block movement for the player, the enemies and the boss.
+## The planet's relief: rolling hills, mountains, valleys and the rock outcrops
+## standing on them.
 ##
-## Collision is the same cheap trick as everything else in the game - no physics,
-## no meshes involved. Every rock is a point on the unit sphere plus a radius in
-## world units, so:
-## [br]- a shot is blocked when the arc it swept passes within that radius
-##   ([method blocks_arc] on top of [method SphereMath.segment_distance]);
-## [br]- a body is pushed back out along the great circle from the rock's centre
-##   ([method resolve_move]), which is what makes you slide around a rock instead
-##   of sticking to it.
+## [b]Heights[/b] are a small sum of smooth bumps on the sphere. Each bump is a
+## Gaussian in the chord distance from its centre, which is both cheap
+## ([code]exp[/code] over a dot product, no trigonometry) and smooth enough that
+## gradients are well behaved. [method height_at] is the single source of truth:
+## the displaced planet mesh, every actor's altitude, passability and the camera
+## all read from it, so what you see is exactly what you collide with.
 ##
-## The layout is generated once from a seed: the same planet every run, with a
-## clear circle around the spawn point so a run never starts inside a rock. The
-## meshes are built in code so the project still has no imported assets.
+## [b]Altitude[/b] is measured from [member radius] (the base sphere). An actor's
+## world position is [code]dir * (radius + height_at(dir))[/code], so the ship
+## visibly rises over a hill and drops into a valley.
+##
+## [b]Passability[/b] is slope, not height. Anything gentler than
+## [member max_walk_slope] can be climbed; a mountain flank steeper than that
+## stops the player, the enemies and the boss, and a body slides along the contour
+## instead of sticking to the face. Bullets skim the terrain too, and a cliff
+## steeper than [member bullet_cliff_slope] stops them - which is what makes high
+## ground real cover.
+##
+## [b]Rocks[/b] are solid props on top of all that: they block shots and bodies
+## the same way they always did.
 
-## One solid rock: where it sits and how fat it is (world units along the surface).
+## One solid rock prop. Where it sits and how fat it is (world units).
 class Rock:
 	var dir: Vector3 = Vector3.UP
 	## Radius on the surface, in world units. This is the collision radius.
@@ -25,62 +33,170 @@ class Rock:
 	## How tall the mesh is, in world units.
 	var height: float = 2.0
 
-## How many rocks to scatter.
-@export var rock_count: int = 14
-@export var rock_radius_min: float = 1.6
-@export var rock_radius_max: float = 3.4
-## Gap left between two rocks so they never fuse into one long wall.
-@export var rock_gap: float = 2.5
-## Radius of the empty circle kept around the player's spawn point.
-@export var spawn_clearance: float = 7.0
-## Seed of the layout. The same seed is the same planet.
-@export var layout_seed: int = 20261222
+## One bump in the height field.
+class Feature:
+	var dir: Vector3 = Vector3.UP
+	## Peak height above the base sphere, in world units. Negative digs a valley.
+	var height: float = 3.0
+	## Falloff width, as a chord distance between 0 and 2 (2 is the antipode).
+	var width: float = 0.2
 
 const ROCK_ALBEDO: Color = Color(0.24, 0.26, 0.33, 1.0)
 const ROCK_EMISSION: Color = Color(0.05, 0.07, 0.11, 1.0)
 const CRYSTAL_ALBEDO: Color = Color(0.45, 0.92, 1.0, 1.0)
 const CRYSTAL_EMISSION: Color = Color(0.3, 0.85, 1.0, 1.0)
 
+## --- relief -----------------------------------------------------------------
+@export var hill_count: int = 5
+@export var mountain_count: int = 3
+@export var valley_count: int = 2
+@export var hill_height_min: float = 2.5
+@export var hill_height_max: float = 4.5
+@export var mountain_height_min: float = 6.0
+@export var mountain_height_max: float = 9.0
+@export var valley_height_min: float = 2.0
+@export var valley_height_max: float = 3.5
+## Segments of the displaced planet mesh (columns, rows).
+@export var mesh_columns: int = 96
+@export var mesh_rows: int = 48
+## Rise over run (world units) above which the ground cannot be walked up. 0.7 is
+## about 35 degrees.
+@export var max_walk_slope: float = 0.7
+## Rise over run above which a cliff stops a shot.
+@export var bullet_cliff_slope: float = 1.0
+
+## --- rocks ------------------------------------------------------------------
+@export var rock_count: int = 9
+@export var rock_radius_min: float = 1.4
+@export var rock_radius_max: float = 2.8
+@export var rock_gap: float = 3.0
+## Radius of the gentle circle kept around the player's spawn point.
+@export var spawn_clearance: float = 8.0
+@export var layout_seed: int = 20261222
+
 var radius: float = 30.0
 
+var _features: Array[Feature] = []
 var _rocks: Array[Rock] = []
 var _rng := RandomNumberGenerator.new()
 var _rock_material: StandardMaterial3D
 var _crystal_material: StandardMaterial3D
 
 
-## Builds the layout for a planet of [param planet_radius]. Safe to call twice -
-## it clears what it built before.
-func build(planet_radius: float, seed_value: int = layout_seed) -> void:
+## Builds the whole planet: height field, displaced surface mesh (handed to
+## [param planet_mesh] when given) and the rock props.
+func build(planet_radius: float, seed_value: int = layout_seed, planet_mesh: MeshInstance3D = null) -> void:
 	radius = planet_radius
 	layout_seed = seed_value
 	for child in get_children():
 		child.queue_free()
+	_features.clear()
 	_rocks.clear()
 	_rng.seed = seed_value
 	_make_materials()
-
-	var attempts := 0
-	var max_attempts := maxi(rock_count, 1) * 80
-	while _rocks.size() < rock_count and attempts < max_attempts:
-		attempts += 1
-		var rock := Rock.new()
-		rock.radius = _rng.randf_range(rock_radius_min, rock_radius_max)
-		rock.height = rock.radius * _rng.randf_range(1.1, 2.0)
-		rock.dir = _random_dir()
-		if not _is_free(rock.dir, rock.radius):
-			continue
-		_rocks.append(rock)
-		_build_tree(rock)
+	_make_features()
+	if planet_mesh != null:
+		planet_mesh.mesh = _build_surface_mesh()
+	_place_rocks()
 
 
-## The rocks currently standing on the planet (read-only use).
-func rocks() -> Array[Rock]:
-	return _rocks
+# --- the height field --------------------------------------------------------
+
+## Ground height above the base sphere at [param dir], in world units.
+func height_at(dir: Vector3) -> float:
+	var total := 0.0
+	for feature in _features:
+		var chord_squared := maxf(2.0 - 2.0 * dir.dot(feature.dir), 0.0)
+		total += feature.height * exp(-chord_squared / (feature.width * feature.width))
+	return total
 
 
-## True when a shot travelling from [param from_dir] to [param to_dir] runs into
-## a rock. Uses the swept arc, so a fast shot cannot pass through a rock.
+## Steepness at [param dir] as rise over run (0 is flat, 1 is 45 degrees).
+func slope_at(dir: Vector3) -> float:
+	return gradient_at(dir).length()
+
+
+## Uphill direction at [param dir], as a tangent vector whose length is the slope.
+func gradient_at(dir: Vector3) -> Vector3:
+	var lateral := SphereMath.tangent_hint(dir)
+	var forward := dir.cross(lateral).normalized()
+	var step := 0.25 / maxf(radius, 1.0)
+	var along := (height_at(SphereMath.advance_dir(dir, lateral, step)) - height_at(SphereMath.advance_dir(dir, lateral, -step))) * 0.5
+	var across := (height_at(SphereMath.advance_dir(dir, forward, step)) - height_at(SphereMath.advance_dir(dir, forward, -step))) * 0.5
+	return (lateral * along + forward * across) / 0.25
+
+
+## True where the ground is gentle enough to walk on.
+func walkable_at(dir: Vector3) -> bool:
+	return slope_at(dir) <= max_walk_slope
+
+
+## Where a body standing on [param dir] actually is in world space.
+func surface_position(dir: Vector3) -> Vector3:
+	return dir * (radius + height_at(dir))
+
+
+## Outward normal of the hillside at [param dir] (the sphere's normal on flat
+## ground, tilted into the slope elsewhere).
+func surface_normal(dir: Vector3) -> Vector3:
+	return (dir - gradient_at(dir)).normalized()
+
+
+# --- movement ----------------------------------------------------------------
+
+## Moves a body from [param from_dir] towards [param to_dir], and returns where it
+## actually ends up: pushed out of any rock it would have entered, and stopped or
+## slid along the contour when the ground ahead is too steep to climb.
+func resolve_move(from_dir: Vector3, to_dir: Vector3, body_radius: float = 0.0) -> Vector3:
+	var target := to_dir
+	if overlaps(target, body_radius):
+		target = free_dir(target, body_radius)
+		if overlaps(target, maxf(body_radius - 0.05, 0.0)):
+			return from_dir
+	if not too_steep_between(from_dir, target):
+		return target
+	# Too steep: try to walk along the hillside instead of into it.
+	var slid := _slide_along(from_dir, target)
+	if slid != Vector3.ZERO and not too_steep_between(from_dir, slid):
+		return slid
+	return from_dir
+
+
+## True when walking from [param from_dir] to [param to_dir] means climbing
+## something steeper than [member max_walk_slope] - either the climb itself or the
+## steepest ground the path crosses halfway.
+func too_steep_between(from_dir: Vector3, to_dir: Vector3) -> bool:
+	var run := from_dir.angle_to(to_dir) * radius
+	if run <= 0.0001:
+		return false
+	var rise := height_at(to_dir) - height_at(from_dir)
+	if rise / run > max_walk_slope:
+		return true
+	var middle := (from_dir + to_dir).normalized()
+	var half := (height_at(middle) - height_at(from_dir)) / (run * 0.5)
+	return half > max_walk_slope
+
+
+## Slides the intended step along the hillside: the component heading into the
+## slope is dropped, the component across it is kept.
+func _slide_along(from_dir: Vector3, to_dir: Vector3) -> Vector3:
+	var direction := SphereMath.project_tangent(to_dir - from_dir, from_dir)
+	if direction.length_squared() < 0.000001:
+		return Vector3.ZERO
+	direction = direction.normalized()
+	var uphill := gradient_at(from_dir)
+	if uphill.length_squared() < 0.000001:
+		return Vector3.ZERO
+	uphill = uphill.normalized()
+	var sideways := direction - uphill * direction.dot(uphill)
+	if sideways.length_squared() < 0.000001:
+		return Vector3.ZERO
+	var distance := from_dir.angle_to(to_dir)
+	return SphereMath.advance_dir(from_dir, sideways.normalized(), distance)
+
+
+## True when a shot travelling from [param from_dir] to [param to_dir] runs into a
+## rock.
 func blocks_arc(from_dir: Vector3, to_dir: Vector3, padding: float = 0.0) -> bool:
 	if _rocks.is_empty():
 		return false
@@ -96,6 +212,15 @@ func blocks_arc(from_dir: Vector3, to_dir: Vector3, padding: float = 0.0) -> boo
 	return false
 
 
+## True when the cliff between the two ends of a shot stops it.
+func blocks_bullet_path(from_dir: Vector3, to_dir: Vector3) -> bool:
+	var run := from_dir.angle_to(to_dir) * radius
+	if run <= 0.0001:
+		return false
+	var rise := height_at(to_dir) - height_at(from_dir)
+	return rise / run > bullet_cliff_slope
+
+
 ## True when a body of [param body_radius] standing at [param dir] overlaps a rock.
 func overlaps(dir: Vector3, body_radius: float = 0.0) -> bool:
 	for rock in _rocks:
@@ -104,21 +229,8 @@ func overlaps(dir: Vector3, body_radius: float = 0.0) -> bool:
 	return false
 
 
-## Slides a body from [param from_dir] towards [param to_dir], pushing it out of
-## any rock it would have entered. Returns [param from_dir] when the body would
-## end up wedged between rocks - standing still beats being shoved through one.
-func resolve_move(from_dir: Vector3, to_dir: Vector3, body_radius: float = 0.0) -> Vector3:
-	if _rocks.is_empty() or not overlaps(to_dir, body_radius):
-		return to_dir
-	var resolved := free_dir(to_dir, body_radius)
-	if overlaps(resolved, maxf(body_radius - 0.05, 0.0)):
-		return from_dir
-	return resolved
-
-
-## Pushes [param dir] out of every rock it is inside, leaving [param margin]
-## clearance. Used for spawning actors and collectibles so nothing appears inside
-## a rock.
+## Pushes [param dir] out of every rock it is inside and off impassable ground, so
+## nothing is ever spawned where it cannot be reached.
 func free_dir(dir: Vector3, margin: float = 0.5) -> Vector3:
 	var result := dir.normalized()
 	for pass_index in range(3):
@@ -137,16 +249,81 @@ func free_dir(dir: Vector3, margin: float = 0.5) -> Vector3:
 			moved = true
 		if not moved:
 			break
+	if walkable_at(result):
+		return result.normalized()
+	# Standing on a mountain face: step downhill until the ground is gentle.
+	var downhill: Vector3 = -gradient_at(result)
+	if downhill.length_squared() > 0.000001:
+		for step_index in range(4):
+			result = SphereMath.advance_dir(result, downhill.normalized(), 0.06)
+			if walkable_at(result):
+				break
 	return result.normalized()
 
 
-func _is_free(dir: Vector3, rock_radius: float) -> bool:
+## The rocks currently standing on the planet (read-only use).
+func rocks() -> Array[Rock]:
+	return _rocks
+
+
+# --- generation ---------------------------------------------------------------
+
+func _make_features() -> void:
+	var wanted := hill_count + mountain_count + valley_count
+	var attempts := 0
+	while _features.size() < wanted and attempts < wanted * 120:
+		attempts += 1
+		var feature := Feature.new()
+		feature.dir = _random_dir()
+		var keeper := _features.size() < hill_count
+		var mountain := _features.size() < hill_count + mountain_count
+		if keeper:
+			feature.height = _rng.randf_range(hill_height_min, hill_height_max)
+			feature.width = _rng.randf_range(0.20, 0.30)
+		elif mountain:
+			feature.height = _rng.randf_range(mountain_height_min, mountain_height_max)
+			feature.width = _rng.randf_range(0.10, 0.15)
+		else:
+			feature.height = -_rng.randf_range(valley_height_min, valley_height_max)
+			feature.width = _rng.randf_range(0.16, 0.24)
+		# Keep the landing circle gentle: no bump whose flank reaches the spawn.
+		if feature.dir.angle_to(Vector3.UP) * radius < spawn_clearance + feature.width * radius * 2.0:
+			continue
+		var clash := false
+		for other in _features:
+			if other.dir.angle_to(feature.dir) * radius < (other.width + feature.width) * radius * 0.9:
+				clash = true
+				break
+		if clash:
+			continue
+		_features.append(feature)
+
+
+func _place_rocks() -> void:
+	var attempts := 0
+	var max_attempts := maxi(rock_count, 1) * 90
+	while _rocks.size() < rock_count and attempts < max_attempts:
+		attempts += 1
+		var rock := Rock.new()
+		rock.radius = _rng.randf_range(rock_radius_min, rock_radius_max)
+		rock.height = rock.radius * _rng.randf_range(1.1, 1.8)
+		rock.dir = _random_dir()
+		if not _is_free(rock):
+			continue
+		_rocks.append(rock)
+		_build_tree(rock)
+
+
+func _is_free(rock: Rock) -> bool:
 	# Keep the player's landing circle clear.
-	if dir.angle_to(Vector3.UP) * radius < spawn_clearance + rock_radius:
+	if rock.dir.angle_to(Vector3.UP) * radius < spawn_clearance + rock.radius:
+		return false
+	# Props belong on ground you can actually stand next to.
+	if slope_at(rock.dir) > max_walk_slope * 0.8:
 		return false
 	for other in _rocks:
-		var gap := other.dir.angle_to(dir) * radius
-		if gap < other.radius + rock_radius + rock_gap:
+		var gap := other.dir.angle_to(rock.dir) * radius
+		if gap < other.radius + rock.radius + rock_gap:
 			return false
 	return true
 
@@ -161,6 +338,55 @@ func _random_dir() -> Vector3:
 		if dir.length_squared() > 0.05:
 			return dir.normalized()
 	return Vector3.UP
+
+
+# --- meshes -------------------------------------------------------------------
+
+## Takes the vertex layout of a plain sphere (so the winding, UVs and triangle
+## count are exactly the engine's) and pushes every vertex out to the height
+## field. Normals come from the analytic gradient, so hills shade smoothly.
+func _build_surface_mesh() -> Mesh:
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 2.0
+	sphere.radial_segments = mesh_columns
+	sphere.rings = mesh_rows
+	var arrays: Array = sphere.get_mesh_arrays()
+	if arrays.is_empty():
+		# Should never happen, but a plain sphere beats an invisible planet.
+		return sphere
+
+	var base_verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var base_uvs: PackedVector2Array = PackedVector2Array()
+	if arrays.size() > Mesh.ARRAY_TEX_UV and arrays[Mesh.ARRAY_TEX_UV] != null:
+		base_uvs = arrays[Mesh.ARRAY_TEX_UV]
+	var base_index: PackedInt32Array = PackedInt32Array()
+	if arrays.size() > Mesh.ARRAY_INDEX and arrays[Mesh.ARRAY_INDEX] != null:
+		base_index = arrays[Mesh.ARRAY_INDEX]
+
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	verts.resize(base_verts.size())
+	normals.resize(base_verts.size())
+	for i in range(base_verts.size()):
+		var dir := base_verts[i]
+		if dir.length_squared() < 0.25:
+			dir = Vector3.UP
+		dir = dir.normalized()
+		verts[i] = surface_position(dir)
+		normals[i] = surface_normal(dir)
+
+	var out: Array = []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	out[Mesh.ARRAY_NORMAL] = normals
+	if base_uvs.size() == verts.size():
+		out[Mesh.ARRAY_TEX_UV] = base_uvs
+	if not base_index.is_empty():
+		out[Mesh.ARRAY_INDEX] = base_index
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+	return mesh
 
 
 func _make_materials() -> void:
@@ -188,7 +414,7 @@ func _build_tree(rock: Rock) -> void:
 	add_child(node)
 	var bearing := SphereMath.tangent_hint(rock.dir)
 	node.global_transform = Transform3D(
-		SphereMath.orient(rock.dir, bearing), rock.dir * radius
+		SphereMath.orient(rock.dir, bearing), surface_position(rock.dir)
 	)
 
 	var body := MeshInstance3D.new()
@@ -200,7 +426,7 @@ func _build_tree(rock: Rock) -> void:
 	cone.rings = 1
 	body.mesh = cone
 	body.material_override = _rock_material
-	body.position = Vector3(0.0, rock.height * 0.5 - 0.25, 0.0)
+	body.position = Vector3(0.0, rock.height * 0.5 - 0.3, 0.0)
 	node.add_child(body)
 
 	var shard := MeshInstance3D.new()
@@ -224,5 +450,5 @@ func _build_tree(rock: Rock) -> void:
 	crystal_mesh.rings = 3
 	crystal.mesh = crystal_mesh
 	crystal.material_override = _crystal_material
-	crystal.position = Vector3(0.0, rock.height - 0.1, 0.0)
+	crystal.position = Vector3(0.0, rock.height - 0.15, 0.0)
 	node.add_child(crystal)

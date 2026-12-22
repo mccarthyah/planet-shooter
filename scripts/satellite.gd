@@ -27,6 +27,18 @@ var _cooldown: float = 0.0
 @onready var _ring: MeshInstance3D = $Ring
 
 
+## The height field this actor walks on. [Game] hands it over when it spawns one,
+## and every transform is placed on top of whatever the ground is doing there.
+var terrain: Terrain = null
+
+
+## Ground height under the actor right now (0 when no terrain is attached, which
+## is what the unit tests use when they place an actor by hand).
+func ground_height() -> float:
+	if terrain == null:
+		return 0.0
+	return terrain.height_at(surface_dir)
+
 ## Places the drone and gives it a starting angle so several never overlap.
 func setup(start_angle: float, planet_radius: float) -> void:
 	_angle = start_angle
@@ -65,5 +77,5 @@ func direction_to(target_dir: Vector3) -> Vector3:
 
 
 func _apply_transform(bearing: Vector3) -> void:
-	var world_position := surface_dir * (radius + hover_height)
+	var world_position := surface_dir * (radius + ground_height() + hover_height)
 	global_transform = Transform3D(SphereMath.orient(surface_dir, bearing), world_position)

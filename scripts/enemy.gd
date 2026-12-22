@@ -196,6 +196,18 @@ func step(delta: float, target_dir: Vector3, push: Vector3 = Vector3.ZERO) -> vo
 	_apply_transform()
 
 
+## The height field this actor walks on. [Game] hands it over when it spawns one,
+## and every transform is placed on top of whatever the ground is doing there.
+var terrain: Terrain = null
+
+
+## Ground height under the actor right now (0 when no terrain is attached, which
+## is what the unit tests use when they place an actor by hand).
+func ground_height() -> float:
+	if terrain == null:
+		return 0.0
+	return terrain.height_at(surface_dir)
+
 ## Drops the body at [param dir] without moving it along its own heading - used
 ## by [Game] after terrain has pushed it out of a rock.
 func place(dir: Vector3) -> void:
@@ -328,4 +340,4 @@ func _apply_transform() -> void:
 	# The squash is baked into the basis: the node's own scale is reserved for the
 	# death tween, so the two never fight over it.
 	var orientation := SphereMath.orient(surface_dir, heading).scaled(Vector3.ONE * (_squash * _size))
-	global_transform = Transform3D(orientation, surface_dir * radius)
+	global_transform = Transform3D(orientation, surface_dir * (radius + ground_height()))

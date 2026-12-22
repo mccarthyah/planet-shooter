@@ -140,6 +140,18 @@ func _process(delta: float) -> void:
 		_glow.light_energy = 1.2 * pulse
 
 
+## The height field this actor walks on. [Game] hands it over when it spawns one,
+## and every transform is placed on top of whatever the ground is doing there.
+var terrain: Terrain = null
+
+
+## Ground height under the actor right now (0 when no terrain is attached, which
+## is what the unit tests use when they place an actor by hand).
+func ground_height() -> float:
+	if terrain == null:
+		return 0.0
+	return terrain.height_at(surface_dir)
+
 ## Re-seats the pickup after [Game] has slid it along the surface (the MAGNETIZE
 ## perk pulls experience orbs towards the player).
 func refresh_position() -> void:
@@ -179,6 +191,6 @@ func _set_emission(mesh: MeshInstance3D, strength: float) -> void:
 
 
 func _apply_transform() -> void:
-	var world_position := surface_dir * (radius + hover_height * _size + _bob)
+	var world_position := surface_dir * (radius + ground_height() + hover_height * _size + _bob)
 	var orientation := SphereMath.orient(surface_dir, SphereMath.tangent_hint(surface_dir))
 	global_transform = Transform3D(orientation.scaled(Vector3.ONE * _size), world_position)

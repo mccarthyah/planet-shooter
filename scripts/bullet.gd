@@ -65,6 +65,18 @@ func step(delta: float) -> void:
 	_apply_transform()
 
 
+## The height field this actor walks on. [Game] hands it over when it spawns one,
+## and every transform is placed on top of whatever the ground is doing there.
+var terrain: Terrain = null
+
+
+## Ground height under the actor right now (0 when no terrain is attached, which
+## is what the unit tests use when they place an actor by hand).
+func ground_height() -> float:
+	if terrain == null:
+		return 0.0
+	return terrain.height_at(surface_dir)
+
 ## Makes this a red shot aimed at the player instead of a cyan shot aimed at the
 ## enemies. Called before [method setup].
 func set_hostile(is_hostile: bool) -> void:
@@ -82,5 +94,5 @@ func set_hostile(is_hostile: bool) -> void:
 
 
 func _apply_transform() -> void:
-	var world_position := surface_dir * (radius + ride_height)
+	var world_position := surface_dir * (radius + ground_height() + ride_height)
 	global_transform = Transform3D(SphereMath.orient(surface_dir, heading), world_position)

@@ -10,8 +10,9 @@ extends Node
 ## power-up pickups, the wave-by-wave enemy tiers, experience, the level-up
 ## choice flow, the upgrade trees with their five-level milestone perks, the six
 ## enemy archetypes and what makes each behave differently, enemy shots, the
-## swept-arc collision test, the fixed timestep, the focus pause, the boss, and the
-## rocky terrain that blocks both bullets and movement.
+## swept-arc collision test, the fixed timestep, the focus pause, the boss, the
+## rocky props that block bullets and movement, and the relief itself: hills the
+## ship rides over, slopes too steep to climb, and cliffs that stop shots.
 ##
 ## Run it (no display needed):
 ##   godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn
@@ -86,9 +87,13 @@ func _process(delta: float) -> void:
 	if _elapsed > 0.5 and not _did_move:
 		_did_move = true
 		_check("holding the left stick moves the player", _player.surface_dir.angle_to(_start_dir) > 0.02)
+		var terrain_node := _game.get_node_or_null("Terrain") as Terrain
+		var expected_ground := _game.planet_radius
+		if terrain_node != null:
+			expected_ground += terrain_node.height_at(_player.surface_dir)
 		_check(
-			"player stays planted on the surface",
-			absf(_player.global_position.length() - _game.planet_radius) < ATOL
+			"player stands on the ground",
+			absf(_player.global_position.length() - expected_ground) < ATOL
 		)
 		_check("player position has no NaN", _is_finite(_player.global_position))
 		var to_player := (_player.global_position - _camera.global_position).normalized()
@@ -661,6 +666,7 @@ func _terrain_checks() -> void:
 			all_placed = false
 	_check("every rock sits on the surface with a real radius", all_placed)
 	_check("the landing circle is kept clear", not terrain.overlaps(Vector3.UP, terrain.spawn_clearance))
+	_relief_checks(terrain)
 	_check("the player starts outside every rock", not terrain.overlaps(Vector3.UP, _player.body_radius))
 
 	if rocks.is_empty():
@@ -719,6 +725,80 @@ func _terrain_checks() -> void:
 			pickup.queue_free()
 	pickups.clear()
 	_player.reset(Vector3.UP, _game.planet_radius)
+
+
+## The height field itself: is there real relief, does the ship ride it, and is
+## steep ground genuinely impassable?
+func _relief_checks(terrain: Terrain) -> void:
+	var highest := 0.0
+	var lowest := 0.0
+	var steepest := 0.0
+	var steep_dir := Vector3.UP
+	var high_dir := Vector3.UP
+	for i in range(900):
+		var dir := _sample_dir(i, 900)
+		var height := terrain.height_at(dir)
+		if height > highest:
+			highest = height
+			high_dir = dir
+		lowest = minf(lowest, height)
+		var slope := terrain.slope_at(dir)
+		if slope > steepest:
+			steepest = slope
+			steep_dir = dir
+
+	_check("the planet has real relief", highest > 2.0 and lowest < -0.3)
+	_check("some of that relief is too steep to walk", steepest > terrain.max_walk_slope)
+	_check("the spawned ground is gentle", terrain.walkable_at(Vector3.UP))
+
+	# The ship physically rises over a hill.
+	_player.place(high_dir)
+	_check(
+		"the ship rises over a hill",
+		_player.global_position.length() > _game.planet_radius + 1.0
+	)
+	_check(
+		"the ship sits exactly on the terrain",
+		absf(_player.global_position.length() - (_game.planet_radius + terrain.height_at(high_dir))) < ATOL
+	)
+	_player.reset(Vector3.UP, _game.planet_radius)
+
+	# A steep face cannot be climbed, in either the "refuse" or "slide" flavour.
+	var uphill := terrain.gradient_at(steep_dir)
+	if uphill.length_squared() > 0.000001:
+		uphill = uphill.normalized()
+		var foot := SphereMath.advance_dir(steep_dir, uphill, -1.5 / _game.planet_radius)
+		var solved := terrain.resolve_move(foot, steep_dir, _player.body_radius)
+		var climbed := terrain.height_at(solved) - terrain.height_at(foot)
+		_check(
+			"steep ground cannot be climbed",
+			climbed <= terrain.max_walk_slope * 1.5 + 0.05
+		)
+		_check("walking uphill on gentle ground is allowed", terrain.walkable_at(foot) or not terrain.too_steep_between(foot, solved))
+		# A cliff stops a shot that tries to fly up it.
+		var low_side := SphereMath.advance_dir(steep_dir, uphill, -1.0 / _game.planet_radius)
+		var high_side := SphereMath.advance_dir(steep_dir, uphill, 1.0 / _game.planet_radius)
+		_check("a cliff stops a shot", terrain.blocks_bullet_path(low_side, high_side))
+
+	# The visible planet is the displaced mesh, not a plain sphere.
+	var planet := _game.get_node_or_null("Planet") as MeshInstance3D
+	_check("the planet mesh is generated relief", planet != null and planet.mesh is ArrayMesh)
+	if planet != null and planet.mesh is ArrayMesh:
+		var arrays: Array = planet.mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var tallest := 0.0
+		for i in range(0, verts.size(), 53):
+			tallest = maxf(tallest, verts[i].length())
+		_check("the relief mesh has geometry", verts.size() > 1000)
+		_check("the mesh follows the height field", tallest > _game.planet_radius + 1.0)
+
+
+## Deterministic points on the sphere (Fibonacci lattice) for sampling the relief.
+func _sample_dir(index: int, count: int) -> Vector3:
+	var y := 1.0 - 2.0 * (float(index) + 0.5) / float(count)
+	var ring := sqrt(maxf(1.0 - y * y, 0.0))
+	var phi := float(index) * 2.399963
+	return Vector3(cos(phi) * ring, y, sin(phi) * ring).normalized()
 
 
 # --- the boss -----------------------------------------------------------------

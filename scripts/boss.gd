@@ -107,6 +107,18 @@ func take_shots() -> Array[Vector3]:
 	return out
 
 
+## The height field this actor walks on. [Game] hands it over when it spawns one,
+## and every transform is placed on top of whatever the ground is doing there.
+var terrain: Terrain = null
+
+
+## Ground height under the actor right now (0 when no terrain is attached, which
+## is what the unit tests use when they place an actor by hand).
+func ground_height() -> float:
+	if terrain == null:
+		return 0.0
+	return terrain.height_at(surface_dir)
+
 ## Drops the boss at [param dir] without running its attacks - used by [Game]
 ## after terrain has pushed it out of a rock.
 func place(dir: Vector3) -> void:
@@ -231,7 +243,7 @@ func _tint_core(energy: float) -> void:
 func _apply_transform() -> void:
 	var squash := 1.0 + 0.4 * (_flash / maxf(hit_flash_time, 0.001))
 	var orientation := SphereMath.orient(surface_dir, heading).scaled(Vector3.ONE * squash)
-	var world_position := surface_dir * (radius + hover_height)
+	var world_position := surface_dir * (radius + ground_height() + hover_height)
 	global_transform = Transform3D(orientation, world_position)
 	if _ring != null:
 		_ring.rotation.y = _spin

@@ -508,10 +508,13 @@ func _nearest_enemy(from_dir: Vector3) -> Enemy:
 ## Keeps one drone per gun the player currently owns.
 func _sync_satellites() -> void:
 	var wanted := _player.total_satellites()
+	# Space the ring out over every slot the ship could ever own, so a new drone
+	# never lands on top of one that is already flying.
+	var slots := maxi(_player.max_orbiting_guns + _player.max_bonus_satellites, 1)
 	while _satellites.size() < wanted:
 		var drone := SATELLITE_SCENE.instantiate() as Satellite
 		_entities.add_child(drone)
-		drone.setup(float(_satellites.size()) * TAU / 3.0, planet_radius)
+		drone.setup(float(_satellites.size()) * TAU / float(slots), planet_radius)
 		_satellites.append(drone)
 	while _satellites.size() > wanted:
 		var spare: Satellite = _satellites.pop_back()

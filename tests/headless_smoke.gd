@@ -31,6 +31,7 @@ var _camera: Camera3D
 var _checks: int = 0
 var _failures: int = 0
 var _elapsed: float = 0.0
+var _heartbeat: float = 0.0
 
 var _start_dir: Vector3 = Vector3.UP
 var _hit_target: Enemy
@@ -69,6 +70,10 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_elapsed += delta
+	_heartbeat += delta
+	if _heartbeat >= 0.5:
+		_heartbeat = 0.0
+		print("[SMOKE] t=%.1f choosing=%s" % [_elapsed, str(_game.get("_choosing"))])
 	if _game == null or _player == null:
 		return
 

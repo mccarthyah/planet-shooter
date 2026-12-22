@@ -81,7 +81,7 @@ jobs:
       - name: Gameplay self-test (headless)
         run: |
           set -uo pipefail
-          godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn 2>&1 | tee /tmp/test.log
+          timeout 300 godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn 2>&1 | tee /tmp/test.log
           status=${PIPESTATUS[0]}
           {
             echo "### Headless gameplay self-test"

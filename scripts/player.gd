@@ -205,7 +205,7 @@ func add_experience(amount: int) -> int:
 		return 0
 	experience += amount
 	var gained := 0
-	while experience >= experience_to_next():
+	while experience >= experience_to_next() and gained < 1000:
 		experience -= experience_to_next()
 		level += 1
 		gained += 1

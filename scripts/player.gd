@@ -123,6 +123,7 @@ var _base_max_health: int = 5
 
 @onready var _body: Node3D = $Body
 @onready var _shield: MeshInstance3D = $Shield
+@onready var _shadow: MeshInstance3D = $Shadow
 
 
 func _ready() -> void:
@@ -520,6 +521,17 @@ func _apply_transform(delta: float = 0.0) -> void:
 		_orientation = wanted
 		_orientation_set = true
 	global_transform = Transform3D(_orientation, ground)
+	_pin_shadow(ground.length())
+
+
+## Keeps the contact shadow on the ground it is cast on. The hull rides the
+## [i]highest[/i] ground under it, so its origin is a little above the ground under
+## its middle - and a shadow that floats with it would undo the whole illusion.
+func _pin_shadow(origin_distance: float) -> void:
+	if _shadow == null or terrain == null:
+		return
+	var contact := radius + terrain.height_at(surface_dir)
+	_shadow.position.y = clampf(contact - origin_distance + 0.03, -1.0, 0.03)
 
 
 ## The direction the hull points "up": the radial, tipped into the slope so the ship

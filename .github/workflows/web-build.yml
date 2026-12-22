@@ -108,14 +108,34 @@ jobs:
 
       - name: Export web build
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p build/web
-          godot --headless --path . --export-release "Web" "$PWD/build/web/index.html"
+          godot --headless --path . --export-release "Web" "$PWD/build/web/index.html" 2>&1 | tee /tmp/export.log
+          status=${PIPESTATUS[0]}
+          ls -R build/web || true
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Web export failed (godot exit code $status)"
+            exit 1
+          fi
           test -f build/web/index.html
           test -f build/web/index.wasm
+
+      - name: Ship the page assets
+        # web/*.css and web/*.js are listed in the preset's include_filter; copy
+        # them by hand if the exporter did not pick them up so the page always
+        # has its stylesheet and its touch/refresh script.
+        run: |
+          set -euo pipefail
+          if [ -f build/web/web/game.js ] && [ -f build/web/web/game.css ]; then
+            echo "include_filter copied the page assets."
+          else
+            echo "include_filter did not copy web/, doing it here."
+            mkdir -p build/web/web
+            cp web/game.css web/game.js build/web/web/
+          fi
           test -f build/web/web/game.js
           test -f build/web/web/game.css
-          ls -sh build/web
+          ls -sh build/web/web
 
       - name: Cache-bust the game pack
         run: |
@@ -136,6 +156,8 @@ jobs:
             echo 'Headless self-test / export diagnostics:'
             echo '```'
             if [ -f /tmp/test.log ]; then tail -n 120 /tmp/test.log; fi
+            echo '--- export log (tail) ---'
+            if [ -f /tmp/export.log ]; then tail -n 60 /tmp/export.log; fi
             echo '--- files in the export ---'
             ls -R build/web 2>/dev/null || echo '(no build/web)'
             echo '--- GODOT_CONFIG in index.html ---'

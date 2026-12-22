@@ -176,9 +176,9 @@ func update_trees(guns: int, engine: int, hull: int) -> void:
 	if _trees_label == null:
 		return
 	_trees_label.text = "%s %d    %s %d    %s %d" % [
-		Upgrades.title(Upgrades.Tree.GUNS), guns,
-		Upgrades.title(Upgrades.Tree.ENGINE), engine,
-		Upgrades.title(Upgrades.Tree.HULL), hull,
+		Upgrades.title(Upgrades.Branch.GUNS), guns,
+		Upgrades.title(Upgrades.Branch.ENGINE), engine,
+		Upgrades.title(Upgrades.Branch.HULL), hull,
 	]
 
 

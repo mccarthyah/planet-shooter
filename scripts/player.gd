@@ -215,9 +215,9 @@ func add_experience(amount: int) -> int:
 
 ## How many levels this run has put into [param tree].
 func tree_level(tree: int) -> int:
-	if tree == Upgrades.Tree.ENGINE:
+	if tree == Upgrades.Branch.ENGINE:
 		return _engine_level
-	if tree == Upgrades.Tree.HULL:
+	if tree == Upgrades.Branch.HULL:
 		return _hull_level
 	return _guns_level
 
@@ -226,12 +226,12 @@ func tree_level(tree: int) -> int:
 ## the tree's unique perk when the new level is a milestone.
 func grant_upgrade(tree: int) -> void:
 	var next_level := tree_level(tree) + 1
-	if tree == Upgrades.Tree.ENGINE:
+	if tree == Upgrades.Branch.ENGINE:
 		_engine_level = next_level
 		var growth := pow(1.07, float(next_level))
 		move_speed = _base_move_speed * growth
 		turn_speed = _base_turn_speed * growth
-	elif tree == Upgrades.Tree.HULL:
+	elif tree == Upgrades.Branch.HULL:
 		_hull_level = next_level
 		max_health = _base_max_health + next_level
 		health = max_health
@@ -246,12 +246,12 @@ func _apply_milestone(tree: int, at_level: int) -> void:
 	var tier := Upgrades.milestone_tier(at_level)
 	if tier < 0:
 		return
-	if tree == Upgrades.Tree.ENGINE:
+	if tree == Upgrades.Branch.ENGINE:
 		if tier == 0:
 			slipstream = true
 		else:
 			shockwave = true
-	elif tree == Upgrades.Tree.HULL:
+	elif tree == Upgrades.Branch.HULL:
 		if tier == 0:
 			regenerator = true
 		else:

@@ -14,7 +14,7 @@ extends RefCounted
 ## Every [constant MILESTONE_EVERY] levels a tree unlocks a unique perk that no
 ## other tree can give you.
 
-enum Tree { GUNS, ENGINE, HULL }
+enum Branch { GUNS, ENGINE, HULL }
 
 ## A tree unlocks its next unique perk on each multiple of this level.
 const MILESTONE_EVERY: int = 5
@@ -27,14 +27,14 @@ const HULL_COLOR: Color = Color(0.45, 1.0, 0.62)
 
 
 static func all_trees() -> Array[int]:
-	return [Tree.GUNS, Tree.ENGINE, Tree.HULL]
+	return [Branch.GUNS, Branch.ENGINE, Branch.HULL]
 
 
 static func title(tree: int) -> String:
 	match tree:
-		Tree.ENGINE:
+		Branch.ENGINE:
 			return "ENGINE"
-		Tree.HULL:
+		Branch.HULL:
 			return "HULL"
 		_:
 			return "GUNS"
@@ -42,9 +42,9 @@ static func title(tree: int) -> String:
 
 static func color(tree: int) -> Color:
 	match tree:
-		Tree.ENGINE:
+		Branch.ENGINE:
 			return ENGINE_COLOR
-		Tree.HULL:
+		Branch.HULL:
 			return HULL_COLOR
 		_:
 			return GUNS_COLOR
@@ -53,9 +53,9 @@ static func color(tree: int) -> Color:
 ## What a single level in [param tree] gives you.
 static func level_bonus(tree: int) -> String:
 	match tree:
-		Tree.ENGINE:
+		Branch.ENGINE:
 			return "+7% run speed and turn rate"
-		Tree.HULL:
+		Branch.HULL:
 			return "+1 maximum heart"
 		_:
 			return "+12% fire rate"
@@ -76,9 +76,9 @@ static func milestone_name(tree: int, level: int) -> String:
 	var tier := milestone_tier(level)
 	if tier < 0:
 		return ""
-	if tree == Tree.ENGINE:
+	if tree == Branch.ENGINE:
 		return "SLIPSTREAM" if tier == 0 else "IMPACT PULSE"
-	if tree == Tree.HULL:
+	if tree == Branch.HULL:
 		return "REGENERATOR" if tier == 0 else "BULWARK"
 	return "SPREAD SHOT" if tier == 0 else "PIERCING ROUNDS"
 
@@ -88,9 +88,9 @@ static func milestone_text(tree: int, level: int) -> String:
 	var tier := milestone_tier(level)
 	if tier < 0:
 		return ""
-	if tree == Tree.ENGINE:
+	if tree == Branch.ENGINE:
 		return "fire 25% faster while you run" if tier == 0 else "taking a hit shoves enemies away"
-	if tree == Tree.HULL:
+	if tree == Branch.HULL:
 		return "regain a heart every 6 seconds" if tier == 0 else "every wave starts with a shield"
 	return "shots fan out three ways" if tier == 0 else "shots pierce one enemy"
 

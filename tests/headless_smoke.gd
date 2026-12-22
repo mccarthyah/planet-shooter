@@ -250,47 +250,47 @@ func _process(delta: float) -> void:
 		_game.set("_pending_level_ups", 1)
 		_game.call("_begin_choice")
 		_check("a level-up opens the choice screen", bool(_game.get("_choosing")) and _hud != null and _hud.is_choosing())
-		var hull_index := _index_of_tree(cards, Upgrades.Tree.HULL)
+		var hull_index := _index_of_tree(cards, Upgrades.Branch.HULL)
 		_check("every card maps to a tree", hull_index >= 0)
 		_game.call("_on_upgrade_chosen", hull_index)
-		_check("picking a card spends the level", _player.tree_level(Upgrades.Tree.HULL) == 1)
+		_check("picking a card spends the level", _player.tree_level(Upgrades.Branch.HULL) == 1)
 		_check("the choice screen closes after the pick", not bool(_game.get("_choosing")))
 
 		# --- five levels in one tree unlock its unique perk ------------------
 		_player.reset(_player.surface_dir, _game.planet_radius)
 		var base_health := _player.max_health
-		_player.grant_upgrade(Upgrades.Tree.HULL)
+		_player.grant_upgrade(Upgrades.Branch.HULL)
 		_check("a HULL level buys a heart", _player.max_health == base_health + 1)
 		for i in range(4):
-			_player.grant_upgrade(Upgrades.Tree.HULL)
+			_player.grant_upgrade(Upgrades.Branch.HULL)
 		_check("HULL 5 unlocks its own perk (REGENERATOR)", _player.regenerator)
 		_check("HULL 5 did not unlock another tree's perk", not _player.spread_shots and not _player.slipstream)
 		_check("the milestone is only every five levels", Upgrades.milestone_tier(5) == 0 and Upgrades.milestone_tier(7) == -1)
-		_check("the perk shows up on the card", Upgrades.milestone_name(Upgrades.Tree.HULL, 5) == "REGENERATOR")
+		_check("the perk shows up on the card", Upgrades.milestone_name(Upgrades.Branch.HULL, 5) == "REGENERATOR")
 
 		_player.reset(_player.surface_dir, _game.planet_radius)
 		var base_interval := _player.fire_interval
-		_player.grant_upgrade(Upgrades.Tree.GUNS)
+		_player.grant_upgrade(Upgrades.Branch.GUNS)
 		_check("a GUNS level makes the gun faster", _player.fire_interval < base_interval)
 		for i in range(4):
-			_player.grant_upgrade(Upgrades.Tree.GUNS)
+			_player.grant_upgrade(Upgrades.Branch.GUNS)
 		_check("GUNS 5 unlocks SPREAD SHOT", _player.spread_shots == 2)
 		var bullets_before := _game_bullets().size()
 		_game.call("_on_player_fired", SphereMath.tangent_hint(_player.surface_dir))
 		_check("spread shot fires a fan of three", _game_bullets().size() == bullets_before + 3)
 		for i in range(5):
-			_player.grant_upgrade(Upgrades.Tree.GUNS)
+			_player.grant_upgrade(Upgrades.Branch.GUNS)
 		_check("GUNS 10 unlocks PIERCING ROUNDS", _player.pierce_rounds == 1)
 		_check("both GUNS perks stay on", _player.spread_shots == 2)
 
 		_player.reset(_player.surface_dir, _game.planet_radius)
 		var base_speed := _player.move_speed
 		for i in range(5):
-			_player.grant_upgrade(Upgrades.Tree.ENGINE)
+			_player.grant_upgrade(Upgrades.Branch.ENGINE)
 		_check("an ENGINE level makes the ship faster", _player.move_speed > base_speed)
 		_check("ENGINE 5 unlocks SLIPSTREAM", _player.slipstream)
 		_player.reset(_player.surface_dir, _game.planet_radius)
-		_check("resetting returns the ship to its base stats", _player.tree_level(Upgrades.Tree.ENGINE) == 0 and not _player.slipstream)
+		_check("resetting returns the ship to its base stats", _player.tree_level(Upgrades.Branch.ENGINE) == 0 and not _player.slipstream)
 
 		# --- experience orbs -------------------------------------------------
 		var orbs := _game_pickups()

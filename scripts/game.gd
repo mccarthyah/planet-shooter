@@ -140,9 +140,9 @@ func _refresh_hud() -> void:
 	_hud.update_power_ups(_player.rapid_fire_time, _player.shield_charges)
 	_hud.update_progress(_player.level, _player.experience, _player.experience_to_next())
 	_hud.update_trees(
-		_player.tree_level(Upgrades.Tree.GUNS),
-		_player.tree_level(Upgrades.Tree.ENGINE),
-		_player.tree_level(Upgrades.Tree.HULL)
+		_player.tree_level(Upgrades.Branch.GUNS),
+		_player.tree_level(Upgrades.Branch.ENGINE),
+		_player.tree_level(Upgrades.Branch.HULL)
 	)
 
 

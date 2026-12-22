@@ -1,0 +1,60 @@
+/* Planet Shooter - page level fixes for the web build.
+ *
+ * The Godot shell already sizes the canvas; everything here is about the page
+ * around it: no scrolling, no rubber-banding, no text selection and no
+ * "select this image" popup while the player is dragging a thumb around.
+ */
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	background: #02040a;
+	overscroll-behavior: none;
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+body {
+	position: fixed;
+	inset: 0;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+	outline: none;
+}
+
+/* The game surface itself never scrolls, never zooms and never selects. */
+canvas {
+	display: block;
+	touch-action: none;
+	outline: none;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-user-drag: none;
+}
+
+img,
+a,
+#status,
+#status-notice,
+#status-progress {
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-user-drag: none;
+}
+
+::selection {
+	background: transparent;
+}
+
+::after,
+::before {
+	-webkit-user-select: none;
+	user-select: none;
+}

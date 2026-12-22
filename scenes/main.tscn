@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/chase_camera.gd" id="2_camera"]
@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="4_player"]
 [ext_resource type="Shader" path="res://shaders/planet.gdshader" id="5_planet"]
 [ext_resource type="Shader" path="res://shaders/starfield.gdshader" id="6_stars"]
+[ext_resource type="Script" path="res://scripts/touch_sticks.gd" id="7_touch"]
 
 [sub_resource type="Environment" id="Environment_space"]
 background_mode = 1
@@ -74,3 +75,11 @@ omni_range = 46.0
 
 [node name="HUD" type="CanvasLayer" parent="."]
 script = ExtResource("3_hud")
+
+[node name="TouchSticks" type="Control" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("7_touch")

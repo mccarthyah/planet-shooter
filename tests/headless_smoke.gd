@@ -6,7 +6,7 @@ extends Node
 ## seconds and asserts the things that are easy to break and hard to see:
 ## running around the sphere, the player staying planted on its surface, the
 ## camera keeping the player centred, aiming/firing, spawning, bullet hits,
-## damage and invulnerability.
+## damage, invulnerability and the touch stick layer that the web build uses.
 ##
 ## Run it (no display needed):
 ##   godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn
@@ -36,6 +36,7 @@ var _did_shoot: bool = false
 var _did_spawn: bool = false
 var _did_hit: bool = false
 var _did_damage: bool = false
+var _did_touch: bool = false
 
 
 func _ready() -> void:
@@ -48,6 +49,8 @@ func _ready() -> void:
 		_check("game scene instanced (player + camera)", false)
 		_finish()
 		return
+
+	_check("touch stick widget is part of the scene", _game.get_node_or_null("TouchSticks") is TouchSticks)
 
 	_start_dir = _player.surface_dir
 	# Pretend the player is holding the left stick forward and the right stick
@@ -112,6 +115,22 @@ func _process(delta: float) -> void:
 		_player.take_damage(1)
 		_check("invulnerability blocks a second hit", _player.health == health_after)
 		_player.reset(_player.surface_dir, _game.planet_radius)
+
+	if _elapsed > 2.4 and not _did_touch:
+		_did_touch = true
+		# The on-screen sticks publish into TouchSticks, which TwinStickInput
+		# merges with the keyboard/gamepad actions. Let go of the keys first so
+		# the two sources cannot mask each other.
+		Input.action_release("move_up")
+		Input.action_release("aim_right")
+		_check("released keys centre the sticks", TwinStickInput.move_vector().length() < 0.001)
+		TouchSticks.move_vector = Vector2(0.0, -1.0)
+		TouchSticks.aim_vector = Vector2(1.0, 0.0)
+		_check("touch stick drives movement", TwinStickInput.move_vector().is_equal_approx(Vector2(0.0, -1.0)))
+		_check("touch stick drives aiming", TwinStickInput.aim_vector().is_equal_approx(Vector2(1.0, 0.0)))
+		TouchSticks.move_vector = Vector2.ZERO
+		TouchSticks.aim_vector = Vector2.ZERO
+		_check("released touch stick centres again", TwinStickInput.move_vector() == Vector2.ZERO)
 
 	if _elapsed > RUN_TIME:
 		_finish()

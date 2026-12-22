@@ -34,6 +34,13 @@ textures/default_filters/use_nearest_mipmap_filter=false
 anti_aliasing/quality/msaa_3d=1
 environment/defaults/default_clear_color=Color(0.008, 0.011, 0.024, 1)
 
+[input_devices]
+
+; The on-screen sticks read the raw touch events. A touch must not also be
+; replayed as a mouse click, otherwise a thumb on the aim stick would be
+; mistaken for the desktop "aim at the cursor" fallback.
+pointing/emulate_mouse_from_touch=false
+
 [input]
 
 move_left={

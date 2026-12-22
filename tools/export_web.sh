@@ -29,6 +29,11 @@ mkdir -p "$OUT_DIR"
 
 "$GODOT" --headless --path "$PROJECT_DIR" --export-release "$PRESET" "$OUT_DIR/index.html"
 
+# Same post-processing as CI: the game pack gets a unique name so browsers
+# cannot keep serving a previous build out of their cache.
+BUILD_ID="${BUILD_ID:-$(git -C "$PROJECT_DIR" rev-parse --short=8 HEAD 2>/dev/null || echo dev)}"
+python3 "$PROJECT_DIR/tools/stamp_web_build.py" "$BUILD_ID" "$OUT_DIR"
+
 echo
 echo "Build written to $OUT_DIR:"
 ls -1sh "$OUT_DIR"

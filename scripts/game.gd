@@ -231,7 +231,7 @@ func _on_player_health_changed(health: int, max_health: int) -> void:
 
 func _on_player_died() -> void:
 	_game_over = true
-	_hud.show_message("GAME OVER\nPress R / Start to play again", -1.0)
+	_hud.show_message("GAME OVER\nPress R / Start, or tap, to play again", -1.0)
 
 
 ## Distance between two surface directions, measured along the surface.

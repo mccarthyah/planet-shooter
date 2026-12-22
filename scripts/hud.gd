@@ -11,6 +11,9 @@ const ACCENT: Color = Color(0.45, 0.95, 0.98)
 const SOFT: Color = Color(0.72, 0.82, 0.92)
 const HEALTH_BAR_SIZE: Vector2 = Vector2(220.0, 14.0)
 
+const HINT_DESKTOP: String = "Left stick / WASD: run    Right stick / arrows: aim & fire    Mouse + LMB: aim & fire"
+const HINT_TOUCH: String = "Left thumb: run    Right thumb: aim & fire    Tap: restart"
+
 var _score_label: Label
 var _wave_label: Label
 var _health_back: ColorRect
@@ -18,6 +21,7 @@ var _health_fill: ColorRect
 var _message_label: Label
 var _hint_label: Label
 var _message_timer: float = 0.0
+var _hint_for_touch: bool = false
 
 
 func _ready() -> void:
@@ -58,7 +62,7 @@ func _ready() -> void:
 	_hint_label.offset_right = 900.0
 	_hint_label.offset_top = -40.0
 	_hint_label.offset_bottom = -12.0
-	_hint_label.text = "Left stick / WASD: run    Right stick / arrows: aim & fire    Mouse + LMB: aim & fire"
+	_hint_label.text = HINT_DESKTOP
 	root.add_child(_hint_label)
 
 	update_state(0, 1, 5, 5)
@@ -66,6 +70,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_refresh_hint()
 	if _message_timer <= 0.0:
 		return
 	_message_timer -= delta
@@ -91,6 +96,14 @@ func show_message(text: String, duration: float = 1.6) -> void:
 		return
 	_message_label.text = text
 	_message_timer = duration
+
+
+## Swaps the control hint the first time the game runs on a touch screen.
+func _refresh_hint() -> void:
+	if _hint_label == null or _hint_for_touch == TouchSticks.active:
+		return
+	_hint_for_touch = TouchSticks.active
+	_hint_label.text = HINT_TOUCH if _hint_for_touch else HINT_DESKTOP
 
 
 func clear_message() -> void:

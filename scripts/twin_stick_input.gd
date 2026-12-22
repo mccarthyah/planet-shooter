@@ -13,24 +13,33 @@ extends RefCounted
 ## [br]- Left stick / WASD : run around the planet
 ## [br]- Right stick / arrow keys : aim (firing is automatic while aiming)
 ## [br]- Mouse + left button : aim and fire (desktop / web fallback)
-## [br]- R / Enter / Start : restart after a game over
+## [br]- On-screen sticks : [TouchSticks] feeds the same two vectors on touch screens
+## [br]- R / Enter / Start / tap : restart after a game over
 
 const MOVE_DEADZONE: float = 0.18
 const AIM_DEADZONE: float = 0.25
 
 
 ## Movement stick as a 2D vector. +X is right, +Y is down (screen space).
+## The on-screen stick wins whenever it is pushed further than the keys/gamepad,
+## so touch and hardware controls can be mixed without a mode switch.
 static func move_vector() -> Vector2:
-	return Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	var from_device := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	if TouchSticks.move_vector.length_squared() > from_device.length_squared():
+		return TouchSticks.move_vector
+	return from_device
 
 
 ## Aim stick as a 2D vector. Zero when the stick sits inside its dead zone.
 static func aim_vector() -> Vector2:
-	return Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down")
+	var from_device := Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down")
+	if TouchSticks.aim_vector.length_squared() > from_device.length_squared():
+		return TouchSticks.aim_vector
+	return from_device
 
 
 static func restart_pressed() -> bool:
-	return Input.is_action_just_pressed("restart")
+	return Input.is_action_just_pressed("restart") or TouchSticks.consume_tap()
 
 
 ## True while the player is holding the mouse button to shoot.

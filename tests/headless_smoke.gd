@@ -254,10 +254,15 @@ func _process(delta: float) -> void:
 		_game.set("_pending_level_ups", 1)
 		_game.call("_begin_choice")
 		_check("a level-up opens the choice screen", bool(_game.get("_choosing")) and _hud != null and _hud.is_choosing())
-		var hull_index := _index_of_tree(cards, Upgrades.Branch.HULL)
-		_check("every card maps to a tree", hull_index >= 0)
-		_game.call("_on_upgrade_chosen", hull_index)
-		_check("picking a card spends the level", _player.tree_level(Upgrades.Branch.HULL) == 1)
+		var active := _game.get("_active_choices") as Array
+		var shown: Array[int] = []
+		for card in active:
+			shown.append(int(card["tree"]))
+		_check("every shown card maps to a tree", active.size() == 3 and _all_in_pool(shown))
+		var picked_tree := int(active[0]["tree"])
+		var level_before := _player.tree_level(picked_tree)
+		_game.call("_on_upgrade_chosen", 0)
+		_check("picking a card spends the level", _player.tree_level(picked_tree) == level_before + 1)
 		_check("the choice screen closes after the pick", not bool(_game.get("_choosing")))
 
 		# --- the cards answer to real input events ---------------------------
@@ -455,13 +460,6 @@ func _all_in_pool(branches: Array[int]) -> bool:
 		if not pool.has(branch):
 			return false
 	return true
-
-
-func _index_of_tree(cards: Array, tree: int) -> int:
-	for i in range(cards.size()):
-		if int(cards[i]["tree"]) == tree:
-			return i
-	return -1
 
 
 func _check(label: String, condition: bool) -> void:

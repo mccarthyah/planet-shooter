@@ -26,6 +26,9 @@ jobs:
     name: Export web build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+      pages: read
     steps:
       - uses: actions/checkout@v4
 
@@ -100,6 +103,16 @@ jobs:
           test -f build/web/index.html
           test -f build/web/index.wasm
           ls -sh build/web
+
+      - name: Report self-test log on failure
+        if: always()   # TEMP: always, to inspect the output once
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ -f /tmp/test.log ] || exit 0
+          body=$(tail -n 120 /tmp/test.log | head -c 60000)
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -f body="$(printf 'Headless self-test output:\n\n```\n%s\n```\n' "$body")" >/dev/null || true
 
       - uses: actions/configure-pages@v5
 

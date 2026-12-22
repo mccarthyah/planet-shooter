@@ -18,6 +18,11 @@ var surface_dir: Vector3 = Vector3.UP
 var heading: Vector3 = Vector3.FORWARD
 var radius: float = 30.0
 var alive: bool = true
+## Enemies this shot may still fly through before it dies.
+var pierce: int = 0
+## Instance id of the last enemy it went through, so a pierced shot cannot hit
+## the same enemy twice on consecutive frames.
+var last_hit_id: int = 0
 
 var _age: float = 0.0
 
@@ -30,6 +35,7 @@ func setup(spawn_dir: Vector3, direction: Vector3, planet_radius: float) -> void
 	heading = tangent.normalized() if tangent.length_squared() > 0.000001 else SphereMath.tangent_hint(surface_dir)
 	_age = 0.0
 	alive = true
+	last_hit_id = 0
 	_apply_transform()
 
 

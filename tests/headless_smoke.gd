@@ -7,7 +7,8 @@ extends Node
 ## running around the sphere, the player staying planted on its surface, the
 ## camera keeping the player centred, aiming/firing, spawning, bullet hits,
 ## damage, invulnerability, the touch stick layer that the web build uses,
-## power-up pickups and the wave-by-wave enemy tiers.
+## power-up pickups, the wave-by-wave enemy tiers, experience, the level-up
+## choice flow and the upgrade trees with their five-level milestone perks.
 ##
 ## Run it (no display needed):
 ##   godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn
@@ -24,6 +25,7 @@ const ATOL: float = 0.01
 
 var _game: Game
 var _player: Player
+var _hud: Hud
 var _camera: Camera3D
 
 var _checks: int = 0
@@ -41,6 +43,7 @@ var _did_hit: bool = false
 var _did_damage: bool = false
 var _did_touch: bool = false
 var _did_power_ups: bool = false
+var _did_upgrades: bool = false
 
 
 func _ready() -> void:
@@ -48,6 +51,7 @@ func _ready() -> void:
 	add_child(_game)
 
 	_player = _game.get_node_or_null("Entities/Player") as Player
+	_hud = _game.get_node_or_null("HUD") as Hud
 	_camera = get_viewport().get_camera_3d()
 	if _player == null or _camera == null:
 		_check("game scene instanced (player + camera)", false)
@@ -217,6 +221,83 @@ func _process(delta: float) -> void:
 		_check("a health pickup under the player is collected", _player.health == before_pickup + 1)
 		_check("collected pickups leave the world", pickups.is_empty())
 
+	if _elapsed > 3.4 and not _did_upgrades:
+		_did_upgrades = true
+		# --- experience and levels --------------------------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var needed := _player.experience_to_next()
+		_check("experience buys a level", _player.add_experience(needed) == 1 and _player.level == 2)
+		_check("the level soaks up the experience it cost", _player.experience == 0)
+		_check("every level costs more than the last", _player.experience_to_next() > needed)
+
+		# --- three cards, one per tree ---------------------------------------
+		var cards: Array[Dictionary] = _game.call("_roll_choices")
+		_check("a level-up offers three choices", cards.size() == 3)
+		_check(
+			"the three choices are the three trees",
+			int(cards[0]["tree"]) != int(cards[1]["tree"])
+			and int(cards[1]["tree"]) != int(cards[2]["tree"])
+			and int(cards[0]["tree"]) != int(cards[2]["tree"])
+		)
+		_check("cards name the level they would buy", int(cards[0]["level"]) == 1 and str(cards[0]["bonus"]) != "")
+
+		# --- the world freezes while the player picks ------------------------
+		_game.set("_pending_level_ups", 1)
+		_game.call("_begin_choice")
+		_check("a level-up opens the choice screen", bool(_game.get("_choosing")) and _hud != null and _hud.is_choosing())
+		var hull_index := _index_of_tree(cards, Upgrades.Tree.HULL)
+		_check("every card maps to a tree", hull_index >= 0)
+		_game.call("_on_upgrade_chosen", hull_index)
+		_check("picking a card spends the level", _player.tree_level(Upgrades.Tree.HULL) == 1)
+		_check("the choice screen closes after the pick", not bool(_game.get("_choosing")))
+
+		# --- five levels in one tree unlock its unique perk ------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var base_health := _player.max_health
+		_player.grant_upgrade(Upgrades.Tree.HULL)
+		_check("a HULL level buys a heart", _player.max_health == base_health + 1)
+		for i in range(4):
+			_player.grant_upgrade(Upgrades.Tree.HULL)
+		_check("HULL 5 unlocks its own perk (REGENERATOR)", _player.regenerator)
+		_check("HULL 5 did not unlock another tree's perk", not _player.spread_shots and not _player.slipstream)
+		_check("the milestone is only every five levels", Upgrades.milestone_tier(5) == 0 and Upgrades.milestone_tier(7) == -1)
+		_check("the perk shows up on the card", Upgrades.milestone_name(Upgrades.Tree.HULL, 5) == "REGENERATOR")
+
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var base_interval := _player.fire_interval
+		_player.grant_upgrade(Upgrades.Tree.GUNS)
+		_check("a GUNS level makes the gun faster", _player.fire_interval < base_interval)
+		for i in range(4):
+			_player.grant_upgrade(Upgrades.Tree.GUNS)
+		_check("GUNS 5 unlocks SPREAD SHOT", _player.spread_shots == 2)
+		var bullets_before := _game_bullets().size()
+		_game.call("_on_player_fired", SphereMath.tangent_hint(_player.surface_dir))
+		_check("spread shot fires a fan of three", _game_bullets().size() == bullets_before + 3)
+		for i in range(5):
+			_player.grant_upgrade(Upgrades.Tree.GUNS)
+		_check("GUNS 10 unlocks PIERCING ROUNDS", _player.pierce_rounds == 1)
+		_check("both GUNS perks stay on", _player.spread_shots == 2)
+
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var base_speed := _player.move_speed
+		for i in range(5):
+			_player.grant_upgrade(Upgrades.Tree.ENGINE)
+		_check("an ENGINE level makes the ship faster", _player.move_speed > base_speed)
+		_check("ENGINE 5 unlocks SLIPSTREAM", _player.slipstream)
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		_check("resetting returns the ship to its base stats", _player.tree_level(Upgrades.Tree.ENGINE) == 0 and not _player.slipstream)
+
+		# --- experience orbs -------------------------------------------------
+		var orbs := _game_pickups()
+		orbs.clear()
+		_game.call("_drop_experience", _player.surface_dir, 2)
+		_check("kills drop experience orbs", orbs.size() == 1)
+		if orbs.size() == 1:
+			var orb: Pickup = orbs[0]
+			_check("the orb knows what it is worth", orb.kind == Pickup.Kind.EXPERIENCE and orb.xp_amount == 2)
+		_game.call("_step_pickups")
+		_check("walking over an orb banks the experience", _player.experience == 2)
+
 	if _elapsed > RUN_TIME:
 		_finish()
 
@@ -231,6 +312,13 @@ func _game_enemies() -> Array:
 
 func _game_pickups() -> Array:
 	return _game.get("_pickups")
+
+
+func _index_of_tree(cards: Array, tree: int) -> int:
+	for i in range(cards.size()):
+		if int(cards[i]["tree"]) == tree:
+			return i
+	return -1
 
 
 func _check(label: String, condition: bool) -> void:

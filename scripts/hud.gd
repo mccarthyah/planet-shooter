@@ -4,12 +4,21 @@ extends CanvasLayer
 ## Minimal heads-up display, built in code so the project needs no imported
 ## assets (keeps the web export tiny and import-free).
 ##
-## Shows score, wave, a health bar, the running power-ups, a transient centre
-## message (wave banners, "game over", pickup toasts) and a controls hint.
+## Shows score, wave, a health bar, the running power-ups, the level/experience
+## bar, the settled upgrade levels, a transient centre message (wave banners,
+## "game over", pickup toasts) and a controls hint.
+##
+## It also owns the level-up screen: three cards, one per [Upgrades] tree, picked
+## with 1/2/3, the arrows and Enter, a gamepad d-pad and A, the mouse or a tap.
+
+signal upgrade_chosen(index: int)
 
 const ACCENT: Color = Color(0.45, 0.95, 0.98)
 const SOFT: Color = Color(0.72, 0.82, 0.92)
 const HEALTH_BAR_SIZE: Vector2 = Vector2(220.0, 14.0)
+const XP_BAR_SIZE: Vector2 = Vector2(200.0, 8.0)
+const CARD_SIZE: Vector2 = Vector2(320.0, 232.0)
+const CARD_GAP: float = 34.0
 
 const HINT_DESKTOP: String = "Left stick / WASD: run    Right stick / arrows: aim & fire    Mouse + LMB: aim & fire"
 const HINT_TOUCH: String = "Left thumb: run    Right thumb: aim & fire    Tap: restart"
@@ -19,10 +28,28 @@ var _wave_label: Label
 var _health_back: ColorRect
 var _health_fill: ColorRect
 var _power_label: Label
+var _level_label: Label
+var _xp_back: ColorRect
+var _xp_fill: ColorRect
+var _trees_label: Label
 var _message_label: Label
 var _hint_label: Label
 var _message_timer: float = 0.0
 var _hint_for_touch: bool = false
+
+# --- level-up screen ---------------------------------------------------------
+var _choosing: bool = false
+var _selected: int = 0
+var _choice_root: Control
+var _choice_dim: ColorRect
+var _choice_title: Label
+var _choice_hint: Label
+var _card_panels: Array[ColorRect] = []
+var _card_accents: Array[ColorRect] = []
+var _card_titles: Array[Label] = []
+var _card_levels: Array[Label] = []
+var _card_bodies: Array[Label] = []
+var _card_perks: Array[Label] = []
 
 
 func _ready() -> void:
@@ -60,6 +87,28 @@ func _ready() -> void:
 	_message_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	root.add_child(_message_label)
 
+	_level_label = _make_label(18, ACCENT)
+	_place(_level_label, 28.0, 150.0, 120.0, 176.0)
+	root.add_child(_level_label)
+
+	_xp_back = ColorRect.new()
+	_xp_back.color = Color(0.03, 0.06, 0.09, 0.8)
+	_xp_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_xp_back, 112.0, 158.0, 112.0 + XP_BAR_SIZE.x, 158.0 + XP_BAR_SIZE.y)
+	root.add_child(_xp_back)
+
+	_xp_fill = ColorRect.new()
+	_xp_fill.color = ACCENT
+	_xp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_xp_fill, 112.0, 158.0, 112.0, 158.0 + XP_BAR_SIZE.y)
+	root.add_child(_xp_fill)
+
+	_trees_label = _make_label(16, SOFT)
+	_place(_trees_label, 28.0, 178.0, 640.0, 202.0)
+	root.add_child(_trees_label)
+
+	_build_choice_screen(root)
+
 	_hint_label = _make_label(16, SOFT)
 	_hint_label.anchor_top = 1.0
 	_hint_label.anchor_bottom = 1.0
@@ -72,11 +121,15 @@ func _ready() -> void:
 
 	update_state(0, 1, 5, 5)
 	update_power_ups(0.0, 0)
+	update_progress(1, 0, 4)
+	update_trees(0, 0, 0)
 	clear_message()
 
 
 func _process(delta: float) -> void:
 	_refresh_hint()
+	if _choosing:
+		_layout_cards()
 	if _message_timer <= 0.0:
 		return
 	_message_timer -= delta
@@ -106,6 +159,69 @@ func update_power_ups(rapid_seconds: float, shields: int) -> void:
 	if shields > 0:
 		parts.append("SHIELD x%d" % shields)
 	_power_label.text = "    ".join(parts)
+
+
+## Level and experience towards the next one.
+func update_progress(level: int, experience: int, needed: int) -> void:
+	if _level_label != null:
+		_level_label.text = "LV %d" % level
+	if _xp_back == null or _xp_fill == null:
+		return
+	var ratio := clampf(float(experience) / float(maxi(needed, 1)), 0.0, 1.0)
+	_xp_fill.offset_right = 112.0 + XP_BAR_SIZE.x * ratio
+
+
+## Levels bought in each upgrade tree.
+func update_trees(guns: int, engine: int, hull: int) -> void:
+	if _trees_label == null:
+		return
+	_trees_label.text = "%s %d    %s %d    %s %d" % [
+		Upgrades.title(Upgrades.Tree.GUNS), guns,
+		Upgrades.title(Upgrades.Tree.ENGINE), engine,
+		Upgrades.title(Upgrades.Tree.HULL), hull,
+	]
+
+
+## True while the level-up cards are on screen (the world is frozen then).
+func is_choosing() -> bool:
+	return _choosing
+
+
+## Shows the level-up screen with one card per entry of [param cards] (the
+## dictionaries built by [method Upgrades.card]).
+func show_upgrade_choices(cards: Array[Dictionary]) -> void:
+	if _choice_root == null:
+		return
+	clear_message()
+	for i in range(_card_panels.size()):
+		var used := i < cards.size()
+		_set_card_visible(i, used)
+		if not used:
+			continue
+		var card: Dictionary = cards[i]
+		var tint: Color = card.get("color", ACCENT)
+		_card_accents[i].color = tint
+		_card_titles[i].text = str(card.get("title", ""))
+		_card_titles[i].add_theme_color_override("font_color", tint)
+		_card_levels[i].text = "LEVEL %d" % int(card.get("level", 1))
+		_card_bodies[i].text = str(card.get("bonus", ""))
+		var perk := str(card.get("milestone", ""))
+		if perk.is_empty():
+			_card_perks[i].text = ""
+		else:
+			_card_perks[i].text = "%s\n%s" % [perk, str(card.get("milestone_text", ""))]
+	_selected = 0
+	_layout_cards()
+	_highlight_selection()
+	_choosing = true
+	_choice_root.visible = true
+
+
+## Tears the level-up screen down.
+func hide_upgrade_choices() -> void:
+	_choosing = false
+	if _choice_root != null:
+		_choice_root.visible = false
 
 
 ## Shows a centre message. Pass a negative [param duration] to keep it forever.
@@ -146,3 +262,227 @@ func _place(control: Control, left: float, top: float, right: float, bottom: flo
 	control.offset_top = top
 	control.offset_right = right
 	control.offset_bottom = bottom
+
+
+
+# --- level-up screen ---------------------------------------------------------
+
+func _build_choice_screen(parent: Control) -> void:
+	_choice_root = Control.new()
+	_choice_root.name = "UpgradeChoices"
+	_choice_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_choice_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_choice_root.visible = false
+	parent.add_child(_choice_root)
+
+	_choice_dim = ColorRect.new()
+	_choice_dim.color = Color(0.01, 0.02, 0.05, 0.74)
+	_choice_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_choice_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_choice_root.add_child(_choice_dim)
+
+	_choice_title = _make_label(34, Color(1.0, 0.99, 0.94))
+	_choice_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_choice_title.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_choice_title.offset_top = 54.0
+	_choice_title.offset_bottom = 104.0
+	_choice_title.text = "LEVEL UP - CHOOSE AN UPGRADE"
+	_choice_root.add_child(_choice_title)
+
+	_choice_hint = _make_label(18, SOFT)
+	_choice_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_choice_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_choice_hint.offset_top = -84.0
+	_choice_hint.offset_bottom = -56.0
+	_choice_hint.text = "1 / 2 / 3  -  arrows + Enter  -  or tap a card"
+	_choice_root.add_child(_choice_hint)
+
+	for i in range(Upgrades.all_trees().size()):
+		var panel := ColorRect.new()
+		panel.color = Color(0.04, 0.07, 0.12, 0.96)
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_choice_root.add_child(panel)
+		_card_panels.append(panel)
+
+		var accent := ColorRect.new()
+		accent.color = ACCENT
+		accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		accent.offset_left = 0.0
+		accent.offset_top = 0.0
+		accent.offset_right = CARD_SIZE.x
+		accent.offset_bottom = 6.0
+		panel.add_child(accent)
+		_card_accents.append(accent)
+
+		var title := _make_label(26, ACCENT)
+		_place(title, 20.0, 22.0, CARD_SIZE.x - 20.0, 58.0)
+		panel.add_child(title)
+		_card_titles.append(title)
+
+		var level := _make_label(16, SOFT)
+		_place(level, 20.0, 58.0, CARD_SIZE.x - 20.0, 82.0)
+		panel.add_child(level)
+		_card_levels.append(level)
+
+		var body := _make_label(19, Color(0.92, 0.96, 1.0))
+		_place(body, 20.0, 88.0, CARD_SIZE.x - 20.0, 146.0)
+		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		panel.add_child(body)
+		_card_bodies.append(body)
+
+		var perk := _make_label(17, Color(1.0, 0.92, 0.55))
+		_place(perk, 20.0, 148.0, CARD_SIZE.x - 20.0, CARD_SIZE.y - 16.0)
+		perk.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		panel.add_child(perk)
+		_card_perks.append(perk)
+		_set_card_visible(i, false)
+
+
+func _set_card_visible(index: int, shown: bool) -> void:
+	if index < 0 or index >= _card_panels.size():
+		return
+	_card_panels[index].visible = shown
+
+
+func _visible_card_count() -> int:
+	var count := 0
+	for panel in _card_panels:
+		if panel.visible:
+			count += 1
+	return count
+
+
+## Places the visible cards in a centred row for the current viewport size.
+func _layout_cards() -> void:
+	if _choice_root == null:
+		return
+	var count := _visible_card_count()
+	if count == 0:
+		return
+	var viewport := get_viewport()
+	var bounds: Vector2 = viewport.get_visible_rect().size if viewport != null else Vector2(1280.0, 720.0)
+	var total := CARD_SIZE.x * float(count) + CARD_GAP * float(count - 1)
+	var left := (bounds.x - total) * 0.5
+	var top := maxf((bounds.y - CARD_SIZE.y) * 0.5 + 20.0, 130.0)
+	var slot := 0
+	for i in range(_card_panels.size()):
+		var panel := _card_panels[i]
+		if not panel.visible:
+			continue
+		panel.offset_left = left + float(slot) * (CARD_SIZE.x + CARD_GAP)
+		panel.offset_top = top
+		panel.offset_right = panel.offset_left + CARD_SIZE.x
+		panel.offset_bottom = top + CARD_SIZE.y
+		slot += 1
+
+
+func _card_rect(index: int) -> Rect2:
+	if index < 0 or index >= _card_panels.size():
+		return Rect2()
+	var panel := _card_panels[index]
+	return Rect2(Vector2(panel.offset_left, panel.offset_top), CARD_SIZE)
+
+
+func _highlight_selection() -> void:
+	for i in range(_card_panels.size()):
+		var panel := _card_panels[i]
+		if i == _selected:
+			panel.color = Color(0.1, 0.16, 0.24, 0.98)
+		else:
+			panel.color = Color(0.04, 0.07, 0.12, 0.96)
+
+
+func _choose(index: int) -> void:
+	if not _choosing:
+		return
+	if index < 0 or index >= _card_panels.size() or not _card_panels[index].visible:
+		return
+	hide_upgrade_choices()
+	upgrade_chosen.emit(index)
+
+
+func _choose_at(point: Vector2) -> bool:
+	for i in range(_card_panels.size()):
+		if not _card_panels[i].visible:
+			continue
+		if _card_rect(i).has_point(point):
+			_choose(i)
+			return true
+	return false
+
+
+func _input(event: InputEvent) -> void:
+	if not _choosing:
+		return
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if not key.pressed or key.echo:
+			return
+		if _handle_key(key.keycode):
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventJoypadButton:
+		var button := event as InputEventJoypadButton
+		if not button.pressed:
+			return
+		if _handle_joy(button.button_index):
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
+			if _choose_at(get_viewport().get_mouse_position()):
+				get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseMotion:
+		_hover_at(get_viewport().get_mouse_position())
+		return
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed and _choose_at(touch.position):
+			get_viewport().set_input_as_handled()
+
+
+func _handle_key(keycode: Key) -> bool:
+	match keycode:
+		KEY_1:
+			_choose(0)
+		KEY_2:
+			_choose(1)
+		KEY_3:
+			_choose(2)
+		KEY_LEFT, KEY_A:
+			_selected = maxi(_selected - 1, 0)
+			_highlight_selection()
+		KEY_RIGHT, KEY_D:
+			_selected = mini(_selected + 1, _visible_card_count() - 1)
+			_highlight_selection()
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+			_choose(_selected)
+		_:
+			return false
+	return true
+
+
+func _handle_joy(button_index: JoyButton) -> bool:
+	match button_index:
+		JOY_BUTTON_DPAD_LEFT:
+			_selected = maxi(_selected - 1, 0)
+			_highlight_selection()
+		JOY_BUTTON_DPAD_RIGHT:
+			_selected = mini(_selected + 1, _visible_card_count() - 1)
+			_highlight_selection()
+		JOY_BUTTON_A:
+			_choose(_selected)
+		_:
+			return false
+	return true
+
+
+func _hover_at(point: Vector2) -> void:
+	for i in range(_card_panels.size()):
+		if not _card_panels[i].visible:
+			continue
+		if _card_rect(i).has_point(point) and _selected != i:
+			_selected = i
+			_highlight_selection()

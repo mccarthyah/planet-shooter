@@ -1,7 +1,7 @@
 class_name Enemy
 extends Node3D
 
-## A blobby enemy that walks across the planet towards the player.
+## A spiky drone that walks across the planet towards the player.
 ##
 ## Like the player it lives on the unit sphere: it stores [member surface_dir]
 ## and walks along the great circle that leads to the player. That keeps the
@@ -34,7 +34,8 @@ var _size: float = 1.0
 var _flash: float = 0.0
 var _squash: float = 1.0
 
-@onready var _body: MeshInstance3D = $Body
+@onready var _core: MeshInstance3D = $Core
+@onready var _ring: MeshInstance3D = $Ring
 
 
 ## Places the enemy on the planet and lets the wave scale its speed.
@@ -113,14 +114,19 @@ func _die() -> void:
 
 
 func _apply_elite_look() -> void:
-	if _body == null:
+	_tint(_core, ELITE_ALBEDO, ELITE_EMISSION, 1.0)
+	_tint(_ring, ELITE_ALBEDO.lightened(0.15), ELITE_EMISSION, 1.4)
+
+
+func _tint(mesh: MeshInstance3D, albedo: Color, emission: Color, energy: float) -> void:
+	if mesh == null:
 		return
-	var material := _body.material_override as StandardMaterial3D
+	var material := mesh.material_override as StandardMaterial3D
 	if material == null:
 		return
-	material.albedo_color = ELITE_ALBEDO
-	material.emission = ELITE_EMISSION
-	material.emission_energy_multiplier = 1.0
+	material.albedo_color = albedo
+	material.emission = emission
+	material.emission_energy_multiplier = energy
 
 
 func _update_flash(delta: float) -> void:

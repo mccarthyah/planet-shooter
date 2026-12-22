@@ -16,6 +16,9 @@ extends Node3D
 signal fired(direction: Vector3)
 signal health_changed(health: int, max_health: int)
 signal shield_changed(charges: int)
+signal experience_changed(experience: int, needed: int)
+## Emitted when a hit actually costs a heart (a shield absorbing it does not).
+signal damaged(at_dir: Vector3)
 signal died()
 
 ## Speed along the surface, in world units per second.
@@ -33,6 +36,10 @@ signal died()
 @export var rapid_fire_seconds: float = 6.0
 ## Hits a shield can absorb at the same time.
 @export var max_shield_charges: int = 2
+## Seconds between the free hearts the REGENERATOR milestone hands out.
+@export var regen_interval: float = 6.0
+## Fire-rate multiplier of the SLIPSTREAM milestone while running.
+@export var slipstream_fire_scale: float = 0.75
 
 ## Where the player sits on the planet (unit vector, planet centre -> player).
 var surface_dir: Vector3 = Vector3.UP
@@ -47,17 +54,46 @@ var rapid_fire_time: float = 0.0
 ## Hits the shield can still absorb before the next one hurts.
 var shield_charges: int = 0
 
+## Experience collected this run, and the level it has bought so far.
+var experience: int = 0
+var level: int = 1
+
+## Milestone perks that are switched on (see [Upgrades]).
+var spread_shots: int = 0
+var pierce_rounds: int = 0
+var slipstream: bool = false
+var shockwave: bool = false
+var regenerator: bool = false
+var bulwark: bool = false
+
 var _fire_cooldown: float = 0.0
 var _invulnerability: float = 0.0
 var _move_heading: Vector3 = Vector3.ZERO
 var _blink_timer: float = 0.0
 var _death_tween: Tween
 
-@onready var _body: MeshInstance3D = $Body
+## Levels bought in each [Upgrades] tree.
+var _guns_level: int = 0
+var _engine_level: int = 0
+var _hull_level: int = 0
+var _regen_timer: float = 0.0
+var _is_moving: bool = false
+
+## Stats as authored, captured once so a restart can undo every upgrade.
+var _base_move_speed: float = 9.5
+var _base_turn_speed: float = 18.0
+var _base_fire_interval: float = 0.11
+var _base_max_health: int = 5
+
+@onready var _body: Node3D = $Body
 @onready var _shield: MeshInstance3D = $Shield
 
 
 func _ready() -> void:
+	_base_move_speed = move_speed
+	_base_turn_speed = turn_speed
+	_base_fire_interval = fire_interval
+	_base_max_health = max_health
 	health = max_health
 
 
@@ -65,6 +101,23 @@ func _ready() -> void:
 func reset(spawn_dir: Vector3, planet_radius: float) -> void:
 	surface_dir = spawn_dir.normalized()
 	radius = planet_radius
+	experience = 0
+	level = 1
+	_guns_level = 0
+	_engine_level = 0
+	_hull_level = 0
+	spread_shots = 0
+	pierce_rounds = 0
+	slipstream = false
+	shockwave = false
+	regenerator = false
+	bulwark = false
+	_regen_timer = 0.0
+	_is_moving = false
+	move_speed = _base_move_speed
+	turn_speed = _base_turn_speed
+	fire_interval = _base_fire_interval
+	max_health = _base_max_health
 	health = max_health
 	is_dead = false
 	rapid_fire_time = 0.0
@@ -83,6 +136,7 @@ func reset(spawn_dir: Vector3, planet_radius: float) -> void:
 	_update_shield_visual()
 	_apply_transform()
 	health_changed.emit(health, max_health)
+	experience_changed.emit(experience, experience_to_next())
 
 
 ## One frame of movement, aiming and shooting. Called by [Game].
@@ -94,6 +148,8 @@ func step(delta: float) -> void:
 	_invulnerability = maxf(0.0, _invulnerability - delta)
 	rapid_fire_time = maxf(0.0, rapid_fire_time - delta)
 	_update_invulnerability_blink(delta)
+	_is_moving = false
+	_update_regen(delta)
 
 	var camera := get_viewport().get_camera_3d()
 	var cam_up := Vector3.FORWARD
@@ -127,11 +183,83 @@ func step(delta: float) -> void:
 		_fire()
 
 
-## Seconds between shots right now: rapid fire shortens it.
+## Seconds between shots right now: rapid fire and SLIPSTREAM shorten it.
 func shot_interval() -> float:
+	var interval := fire_interval
 	if rapid_fire_time > 0.0:
-		return fire_interval * clampf(rapid_fire_scale, 0.05, 1.0)
-	return fire_interval
+		interval *= clampf(rapid_fire_scale, 0.05, 1.0)
+	if slipstream and _is_moving:
+		interval *= clampf(slipstream_fire_scale, 0.05, 1.0)
+	return interval
+
+
+## Experience needed to reach the next level.
+func experience_to_next() -> int:
+	return 4 + 2 * (level - 1)
+
+
+## Adds experience and returns how many levels that earned; [Game] turns each of
+## those into one upgrade choice.
+func add_experience(amount: int) -> int:
+	if is_dead or amount <= 0:
+		return 0
+	experience += amount
+	var gained := 0
+	while experience >= experience_to_next():
+		experience -= experience_to_next()
+		level += 1
+		gained += 1
+	experience_changed.emit(experience, experience_to_next())
+	return gained
+
+
+## How many levels this run has put into [param tree].
+func tree_level(tree: int) -> int:
+	if tree == Upgrades.Tree.ENGINE:
+		return _engine_level
+	if tree == Upgrades.Tree.HULL:
+		return _hull_level
+	return _guns_level
+
+
+## Spends a level-up on [param tree]: bumps it and applies the bonus, including
+## the tree's unique perk when the new level is a milestone.
+func grant_upgrade(tree: int) -> void:
+	var next_level := tree_level(tree) + 1
+	if tree == Upgrades.Tree.ENGINE:
+		_engine_level = next_level
+		var growth := pow(1.07, float(next_level))
+		move_speed = _base_move_speed * growth
+		turn_speed = _base_turn_speed * growth
+	elif tree == Upgrades.Tree.HULL:
+		_hull_level = next_level
+		max_health = _base_max_health + next_level
+		health = max_health
+		health_changed.emit(health, max_health)
+	else:
+		_guns_level = next_level
+		fire_interval = maxf(0.04, _base_fire_interval * pow(0.88, float(next_level)))
+	_apply_milestone(tree, next_level)
+
+
+func _apply_milestone(tree: int, at_level: int) -> void:
+	var tier := Upgrades.milestone_tier(at_level)
+	if tier < 0:
+		return
+	if tree == Upgrades.Tree.ENGINE:
+		if tier == 0:
+			slipstream = true
+		else:
+			shockwave = true
+	elif tree == Upgrades.Tree.HULL:
+		if tier == 0:
+			regenerator = true
+		else:
+			bulwark = true
+	elif tier == 0:
+		spread_shots = 2
+	else:
+		pierce_rounds = 1
 
 
 ## Heals up to [member max_health]. Returns false when there was nothing to heal,
@@ -177,6 +305,7 @@ func take_damage(amount: int) -> void:
 	health = maxi(0, health - amount)
 	_invulnerability = invulnerability_time
 	health_changed.emit(health, max_health)
+	damaged.emit(surface_dir)
 	if health <= 0:
 		_die()
 
@@ -217,9 +346,21 @@ func _move(delta: float, move_input: Vector2, cam_up: Vector3, cam_right: Vector
 		return
 	heading = heading.normalized()
 	_move_heading = heading
+	_is_moving = true
 	# Distance travelled / radius = angle swept along the great circle.
 	var angle := move_speed * delta / maxf(radius, 1.0)
 	surface_dir = SphereMath.advance_dir(surface_dir, heading, angle)
+
+
+func _update_regen(delta: float) -> void:
+	if not regenerator or health >= max_health:
+		_regen_timer = maxf(_regen_timer, 0.0)
+		return
+	_regen_timer -= delta
+	if _regen_timer > 0.0:
+		return
+	_regen_timer = maxf(regen_interval, 0.5)
+	heal(1)
 
 
 func _face(target: Vector3, delta: float) -> void:

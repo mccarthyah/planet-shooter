@@ -3,10 +3,10 @@
 A twin-stick shooter played on the surface of a tiny planet, built with **Godot 4.8**
 (GL Compatibility renderer, so it also exports to the web).
 
-You always see your character in the middle of the screen: the camera hovers above the
-surface and looks straight down, while the planet rotates underneath you. Run around the
-sphere with the left stick, aim with the right stick and the gun fires automatically.
-No terrain yet — just a clean sphere and a swarm of blobs.
+You always see your ship in the middle of the screen: the camera hovers above the surface and
+looks straight down, while the planet rotates underneath you. Run around the sphere with the
+left stick, aim with the right stick and the guns fire automatically. No terrain yet — just a
+clean sphere and a swarm of spiky drones that get nastier every wave.
 
 ```
                  .  *   .        *        .
@@ -44,6 +44,24 @@ Enemies spawn just beyond the horizon and walk towards you. Each hit squashes th
 hits kill a fresh one, twelve kills starts the next wave. Touching an enemy costs one of your
 five hearts.
 
+## Experience, levels and upgrade trees
+
+Every kill drops an experience orb (elites drop three). Orbs are collected by running over them,
+and each level-up **freezes the world** and offers three cards — one per upgrade tree. The
+player spends that level on exactly one tree, so specialising is a real choice:
+
+| Tree | Every level | Unique perk at level 5 | Unique perk at level 10 |
+| --- | --- | --- | --- |
+| **GUNS** (orange) | +12% fire rate | **SPREAD SHOT** — shots fan out three ways | **PIERCING ROUNDS** — shots fly through one enemy |
+| **ENGINE** (cyan) | +7% run speed and turn rate | **SLIPSTREAM** — fire 25% faster while you run | **IMPACT PULSE** — taking a hit shoves nearby enemies away |
+| **HULL** (green) | +1 maximum heart | **REGENERATOR** — regain a heart every 6 s | **BULWARK** — every wave starts with a shield charge |
+
+Pick a card with `1` / `2` / `3`, the arrow keys and `Enter`, the gamepad d-pad and `A`, the
+mouse, or by tapping it. The HUD shows your level, the experience bar towards the next level and
+the settled level of each tree. A milestone card says so in yellow, so you can see when a pick is
+about to unlock a tree's unique bonus. Levels cost more experience each time (`4 + 2` per level
+already earned), and the whole progression resets with the run.
+
 ## Power-ups and difficulty
 
 Every 7-12 seconds a pickup pops out of the planet a short run away and floats there for ~18
@@ -80,11 +98,13 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, parallel transport, building the up/forward basis, random bearings. |
-| `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability. |
+| `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability, power-ups, experience and the upgrade-tree effects. |
 | `scripts/chase_camera.gd` | Hovers `distance` above the player along the surface normal and looks down, so the player is always centred. The "up" vector is parallel transported as you travel, which is what stops the view from flipping or spinning when you cross the poles. |
 | `scripts/bullet.gd` | Shots fly along great circles (not straight lines), so they visibly arc over the curvature and can still hit something around the horizon. |
 | `scripts/enemy.gd` | Walks the great circle towards the player, squashes when hit, shrinks away when killed. `set_tier()` gives it the wave's extra health and the elite treatment (bigger, purple, hits harder). |
-| `scripts/pickup.gd` | Collectibles that float above the surface and bob: health, rapid fire, shield. Kinds are one enum value plus a colour, a label and one line in `Game._apply_pickup()`. |
+| `scripts/pickup.gd` | Collectibles that float above the surface and bob: health, rapid fire, shield and experience. Kinds are one enum value plus a colour, a label and one line in `Game._apply_pickup()`. |
+| `scripts/upgrades.gd` | The three upgrade trees as pure data: colours, per-level bonuses, the milestone perk names/texts and the card dictionaries the HUD renders. |
+| `scripts/hud.gd` | Also owns the level-up screen: three cards, keyboard / gamepad / mouse / tap input, hit-testing by card rectangle. |
 | `scripts/game.gd` | The director: frame order, spawning, waves, hit resolution, score, restart. |
 | `scripts/hud.gd` | Score / wave / health bar / messages, built in code so no assets need importing. |
 | `scripts/twin_stick_input.gd` | Reads the sticks and (re)creates the input actions at runtime, so the game still works even if the input map is missing. |
@@ -103,7 +123,8 @@ All of these are exported, so you can change them in the Inspector or in code:
   ramp (`waves_per_health_bonus`, `max_enemy_health_bonus`, `elite_chance_per_wave`) and the
   pickup cadence (`pickup_first_delay`, `pickup_interval_*`, `max_pickups`, `pickup_collect_distance`).
 * `Player` — speed, turn speed, fire rate, health, invulnerability, rapid-fire strength and
-  duration, shield charges.
+  duration, shield charges, regeneration interval, slipstream bonus.
+* `Game` — experience per kill, the spread angle, and the impact-pulse radius and distance.
 * `Enemy` — speed, health, contact damage, elite size and elite speed penalty.
 * `ChaseCamera` — height and smoothing.
 * `Bullet` — speed, lifetime, ride height.
@@ -168,9 +189,11 @@ build than the one it was stamped with — with a `sessionStorage` guard so it c
 * More enemies: several `Enemy` scenes with different `speed`/`health`, plus spawning patterns
   (rings, arcs, waves from one bearing).
 * Feel: screen shake on hit, muzzle flash, hit sparks, a death "pop" particle.
-* More power-ups: add a `Pickup.Kind`, a colour and a `Player` method — the spawner, the HUD
-  toast and the collection test all follow from that.
-* Weapon tiers: the same pickup plumbing can carry a spread shot or a piercing round.
+* More trees: one `Upgrades.Tree` value plus the match arms in `Upgrades` and `Player.grant_upgrade()`.
+  The choice screen, the HUD line and the self-test pick it up automatically.
+* Deeper trees: `MILESTONE_EVERY` and `MILESTONE_COUNT` in `scripts/upgrades.gd` control when the
+  unique perks land, so a 3-perk tree is a two-line change.
+* Weapon types: the piercing/spread plumbing is in `Game._spawn_bullet()` and the hit loop.
 
 ## Continuous integration
 
@@ -182,8 +205,9 @@ build than the one it was stamped with — with a `sessionStorage` guard so it c
   five seconds of fixed-step simulation and asserts the boring-but-important invariants
   (the player runs and stays planted on the sphere, the camera keeps it centred, aiming fires,
   enemies spawn, bullets connect, damage and invulnerability behave, the touch sticks feed the
-  same movement/aim vectors, pickups heal/absorb/collect and enemy tiers scale with the wave).
-  Run it locally with
+  same movement/aim vectors, pickups heal/absorb/collect, enemy tiers scale with the wave,
+  experience levels the player up and the upgrade trees — including the five-level milestones —
+  do what the cards promise). Run it locally with
   `godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn`,
 * stamps every asset with the commit sha (cache-busting, see above),
 * exports the `Web` preset and publishes it to GitHub Pages.

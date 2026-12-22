@@ -12,6 +12,7 @@ extends Node3D
 ## [br]- [b]HEALTH[/b]: one heart back (score instead when already at full health)
 ## [br]- [b]RAPID_FIRE[/b]: the gun fires much faster for a few seconds
 ## [br]- [b]SHIELD[/b]: absorbs the next hit completely
+## [br]- [b]EXPERIENCE[/b]: dropped by kills, buys an upgrade choice at each level
 ##
 ## The look is built in the scene and tinted from [method color_for], so a new
 ## kind only needs a colour, a label and one line in [method Game._apply_pickup].
@@ -20,11 +21,15 @@ enum Kind {
 	HEALTH,
 	RAPID_FIRE,
 	SHIELD,
+	EXPERIENCE,
 }
 
 const HEALTH_COLOR: Color = Color(0.35, 1.0, 0.55, 1.0)
 const RAPID_FIRE_COLOR: Color = Color(1.0, 0.82, 0.25, 1.0)
 const SHIELD_COLOR: Color = Color(0.42, 0.8, 1.0, 1.0)
+const EXPERIENCE_COLOR: Color = Color(0.82, 0.95, 1.0, 1.0)
+## Experience orbs are smaller and swifter than the timed power-ups.
+const EXPERIENCE_SIZE: float = 0.62
 
 ## Seconds before an uncollected pickup disappears.
 @export var lifetime: float = 18.0
@@ -35,6 +40,8 @@ const SHIELD_COLOR: Color = Color(0.42, 0.8, 1.0, 1.0)
 @export var pulse_speed: float = 4.4
 ## Base emission of the core, pulsed while it waits to be collected.
 @export var glow_energy: float = 1.7
+## Experience carried by an orb of [constant Kind.EXPERIENCE].
+@export var xp_amount: int = 1
 
 var kind: Kind = Kind.HEALTH
 var surface_dir: Vector3 = Vector3.UP
@@ -43,6 +50,7 @@ var collected: bool = false
 
 var _age: float = 0.0
 var _bob: float = 0.0
+var _size: float = 1.0
 
 @onready var _core: MeshInstance3D = $Core
 @onready var _ring: MeshInstance3D = $Ring
@@ -55,6 +63,8 @@ static func color_for(p_kind: Kind) -> Color:
 			return RAPID_FIRE_COLOR
 		Kind.SHIELD:
 			return SHIELD_COLOR
+		Kind.EXPERIENCE:
+			return EXPERIENCE_COLOR
 		_:
 			return HEALTH_COLOR
 
@@ -65,13 +75,18 @@ static func label_for(p_kind: Kind) -> String:
 			return "RAPID FIRE"
 		Kind.SHIELD:
 			return "SHIELD UP"
+		Kind.EXPERIENCE:
+			return "EXPERIENCE"
 		_:
 			return "+1 HEALTH"
 
 
-## Places the pickup on the planet and tints it for [param p_kind].
-func setup(p_kind: Kind, spawn_dir: Vector3, planet_radius: float) -> void:
+## Places the pickup on the planet and tints it for [param p_kind]. [param
+## amount] is only used by experience orbs.
+func setup(p_kind: Kind, spawn_dir: Vector3, planet_radius: float, amount: int = 1) -> void:
 	kind = p_kind
+	xp_amount = maxi(amount, 1)
+	_size = EXPERIENCE_SIZE if p_kind == Kind.EXPERIENCE else 1.0
 	surface_dir = spawn_dir.normalized()
 	radius = planet_radius
 	collected = false
@@ -89,7 +104,7 @@ func _process(delta: float) -> void:
 		collected = true
 		queue_free()
 		return
-	_bob = sin(_age * 2.6) * bob_height
+	_bob = sin(_age * 2.6) * bob_height * _size
 	_apply_transform()
 	var pulse := 1.0 + sin(_age * pulse_speed) * 0.22
 	_set_emission(_core, glow_energy * pulse)
@@ -130,6 +145,6 @@ func _set_emission(mesh: MeshInstance3D, strength: float) -> void:
 
 
 func _apply_transform() -> void:
-	var world_position := surface_dir * (radius + hover_height + _bob)
+	var world_position := surface_dir * (radius + hover_height * _size + _bob)
 	var orientation := SphereMath.orient(surface_dir, SphereMath.tangent_hint(surface_dir))
-	global_transform = Transform3D(orientation, world_position)
+	global_transform = Transform3D(orientation.scaled(Vector3.ONE * _size), world_position)

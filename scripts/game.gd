@@ -13,8 +13,11 @@ extends Node3D
 ## [br]1. camera follows (so stick input matches what the player sees)
 ## [br]2. player steps
 ## [br]3. enemies step, bullets step
-## [br]4. pickups are collected
+## [br]4. pickups are collected (experience may level the player up)
 ## [br]5. hits are resolved
+##
+## Level-ups pause the world: [Game] draws one card per [Upgrades] tree, the
+## [Hud] shows them, and the run only continues once the player picked one.
 
 const ENEMY_SCENE: PackedScene = preload("res://scenes/enemy.tscn")
 const BULLET_SCENE: PackedScene = preload("res://scenes/bullet.tscn")
@@ -40,8 +43,16 @@ const PICKUP_SCENE: PackedScene = preload("res://scenes/pickup.tscn")
 @export var contact_distance: float = 1.3
 @export var knock_back_distance: float = 2.2
 @export var score_per_kill: int = 10
-## An elite is worth this many normal kills.
+## An elite is worth this many normal kills (and this much experience).
 @export var elite_score_multiplier: int = 3
+## Experience a normal kill drops; elites drop [member elite_score_multiplier]
+## times as much.
+@export var experience_per_kill: int = 1
+## Angle (radians) between the shots of the SPREAD SHOT milestone.
+@export var spread_step: float = 0.13
+## How far the IMPACT PULSE milestone shoves nearby enemies.
+@export var shockwave_radius: float = 7.0
+@export var shockwave_distance: float = 3.5
 
 ## --- difficulty ramp -------------------------------------------------------
 ## Every this many waves enemies gain one extra hit point.
@@ -81,6 +92,9 @@ var _kills: int = 0
 var _spawn_interval: float = 1.5
 var _spawn_timer: float = 0.0
 var _pickup_timer: float = 5.0
+var _choosing: bool = false
+var _pending_level_ups: int = 0
+var _active_choices: Array[Dictionary] = []
 var _game_over: bool = false
 
 
@@ -92,7 +106,9 @@ func _ready() -> void:
 	_player.fired.connect(_on_player_fired)
 	_player.health_changed.connect(_on_player_health_changed)
 	_player.shield_changed.connect(_on_player_shield_changed)
+	_player.damaged.connect(_on_player_damaged)
 	_player.died.connect(_on_player_died)
+	_hud.upgrade_chosen.connect(_on_upgrade_chosen)
 
 	_start_run()
 
@@ -101,6 +117,10 @@ func _process(delta: float) -> void:
 	if _game_over:
 		if TwinStickInput.restart_pressed():
 			_start_run()
+		return
+
+	if _choosing:
+		_refresh_hud()
 		return
 
 	_camera_rig.follow(_player.global_position, _player.surface_dir, delta)
@@ -112,8 +132,18 @@ func _process(delta: float) -> void:
 	_resolve_enemy_contact()
 	_prune_entities()
 	_update_spawning(delta)
+	_refresh_hud()
+
+
+func _refresh_hud() -> void:
 	_hud.update_state(_score, _wave, _player.health, _player.max_health)
 	_hud.update_power_ups(_player.rapid_fire_time, _player.shield_charges)
+	_hud.update_progress(_player.level, _player.experience, _player.experience_to_next())
+	_hud.update_trees(
+		_player.tree_level(Upgrades.Tree.GUNS),
+		_player.tree_level(Upgrades.Tree.ENGINE),
+		_player.tree_level(Upgrades.Tree.HULL)
+	)
 
 
 # --- run lifecycle -----------------------------------------------------------
@@ -139,11 +169,14 @@ func _start_run() -> void:
 	_spawn_timer = first_spawn_delay
 	_pickup_timer = pickup_first_delay
 	_game_over = false
+	_choosing = false
+	_pending_level_ups = 0
+	_active_choices.clear()
+	_hud.hide_upgrade_choices()
 
 	_player.reset(Vector3.UP, planet_radius)
 	_camera_rig.snap_to(_player.global_position, _player.surface_dir)
-	_hud.update_state(_score, _wave, _player.health, _player.max_health)
-	_hud.update_power_ups(_player.rapid_fire_time, _player.shield_charges)
+	_refresh_hud()
 	_hud.show_message("RUN!", 1.0)
 
 
@@ -182,12 +215,25 @@ func _resolve_bullet_hits() -> void:
 		for enemy in _enemies:
 			if not is_instance_valid(enemy) or enemy.is_dying():
 				continue
-			if _arc_distance(bullet.surface_dir, enemy.surface_dir) <= bullet_hit_distance:
+			if bullet.last_hit_id == enemy.get_instance_id():
+				continue
+			if _arc_distance(bullet.surface_dir, enemy.surface_dir) > bullet_hit_distance:
+				continue
+			bullet.last_hit_id = enemy.get_instance_id()
+			var was_elite := enemy.is_elite()
+			var killed := enemy.take_hit(1)
+			if killed:
+				_kills += 1
+				_score += score_per_kill * _wave * (elite_score_multiplier if was_elite else 1)
+				_check_wave()
+				_drop_experience(
+					enemy.surface_dir,
+					experience_per_kill * (elite_score_multiplier if was_elite else 1)
+				)
+			if bullet.pierce > 0:
+				bullet.pierce -= 1
+			else:
 				bullet.alive = false
-				if enemy.take_hit(1):
-					_kills += 1
-					_score += score_per_kill * _wave * (elite_score_multiplier if enemy.is_elite() else 1)
-					_check_wave()
 				break
 
 
@@ -306,13 +352,14 @@ func _step_pickups() -> void:
 		if _arc_distance(pickup.surface_dir, _player.surface_dir) > pickup_collect_distance:
 			continue
 		var kind := pickup.kind
+		var amount := pickup.xp_amount
 		pickup.collected = true
 		pickup.queue_free()
 		_pickups.remove_at(i)
-		_apply_pickup(kind)
+		_apply_pickup(kind, amount)
 
 
-func _apply_pickup(kind: Pickup.Kind) -> void:
+func _apply_pickup(kind: Pickup.Kind, amount: int = 1) -> void:
 	match kind:
 		Pickup.Kind.RAPID_FIRE:
 			_player.add_rapid_fire(_player.rapid_fire_seconds)
@@ -320,6 +367,8 @@ func _apply_pickup(kind: Pickup.Kind) -> void:
 		Pickup.Kind.SHIELD:
 			_player.add_shield(1)
 			_hud.show_message(Pickup.label_for(kind), 1.0)
+		Pickup.Kind.EXPERIENCE:
+			_queue_level_ups(_player.add_experience(amount))
 		_:
 			if _player.heal(1):
 				_hud.show_message(Pickup.label_for(kind), 1.0)
@@ -329,28 +378,113 @@ func _apply_pickup(kind: Pickup.Kind) -> void:
 				_hud.show_message("FULL HEALTH +%d" % bonus, 1.0)
 
 
+func _drop_experience(at_dir: Vector3, amount: int) -> void:
+	if amount <= 0:
+		return
+	var orb := PICKUP_SCENE.instantiate() as Pickup
+	_entities.add_child(orb)
+	orb.setup(Pickup.Kind.EXPERIENCE, at_dir, planet_radius, amount)
+	_pickups.append(orb)
+
+
+# --- level ups ---------------------------------------------------------------
+
+## Queues one upgrade choice per level earned and shows the first one.
+func _queue_level_ups(count: int) -> void:
+	if count <= 0:
+		return
+	_pending_level_ups += count
+	if not _choosing:
+		_begin_choice()
+
+
+## Draws one card per tree, so the player can always specialise or spread out.
+func _roll_choices() -> Array[Dictionary]:
+	var cards: Array[Dictionary] = []
+	for tree in Upgrades.all_trees():
+		cards.append(Upgrades.card(tree, _player.tree_level(tree) + 1))
+	return cards
+
+
+func _begin_choice() -> void:
+	if _pending_level_ups <= 0:
+		_choosing = false
+		_hud.hide_upgrade_choices()
+		return
+	_active_choices = _roll_choices()
+	_choosing = true
+	_hud.show_upgrade_choices(_active_choices)
+
+
+func _on_upgrade_chosen(index: int) -> void:
+	if not _choosing or index < 0 or index >= _active_choices.size():
+		return
+	var tree: int = _active_choices[index]["tree"]
+	_player.grant_upgrade(tree)
+	_hud.hide_upgrade_choices()
+	_choosing = false
+	_active_choices.clear()
+	_pending_level_ups = maxi(_pending_level_ups - 1, 0)
+	_hud.show_message("%s  Lv %d" % [Upgrades.title(tree), _player.tree_level(tree)], 1.2)
+	_refresh_hud()
+	if _pending_level_ups > 0:
+		_begin_choice()
+
+
 func _check_wave() -> void:
 	if _kills < kills_per_wave * _wave:
 		return
 	_wave += 1
 	_spawn_interval = maxf(min_spawn_interval, base_spawn_interval * pow(0.87, float(_wave - 1)))
+	if _player.bulwark:
+		_player.add_shield(1)
 	_hud.show_message("WAVE %d" % _wave, 1.4)
 
 
 # --- signals -----------------------------------------------------------------
 
 func _on_player_fired(direction: Vector3) -> void:
+	var extra := maxi(_player.spread_shots, 0)
+	if extra <= 0:
+		_spawn_bullet(direction)
+		return
+	# SPREAD SHOT: a symmetric fan around the aim direction.
+	for i in range(extra + 1):
+		var offset := (float(i) - float(extra) * 0.5) * spread_step
+		_spawn_bullet(_rotate_around_surface(direction, offset))
+
+
+func _spawn_bullet(direction: Vector3) -> void:
 	# The muzzle sits slightly in front of the avatar, which on a sphere is just
 	# a small extra step along the surface.
 	var spawn_dir := SphereMath.advance_dir(_player.surface_dir, direction, 0.9 / maxf(planet_radius, 1.0))
 	var bullet := BULLET_SCENE.instantiate() as Bullet
 	_entities.add_child(bullet)
 	bullet.setup(spawn_dir, direction, planet_radius)
+	bullet.pierce = _player.pierce_rounds
 	_bullets.append(bullet)
+
+
+func _rotate_around_surface(direction: Vector3, angle: float) -> Vector3:
+	if absf(angle) < 0.0001:
+		return direction
+	var rotated := direction.rotated(_player.surface_dir, angle)
+	return SphereMath.project_tangent(rotated, _player.surface_dir).normalized()
 
 
 func _on_player_health_changed(health: int, max_health: int) -> void:
 	_hud.update_state(_score, _wave, health, max_health)
+
+
+func _on_player_damaged(_at_dir: Vector3) -> void:
+	# IMPACT PULSE: a hit rings out and shoves everything nearby away.
+	if not _player.shockwave:
+		return
+	for enemy in _enemies:
+		if not is_instance_valid(enemy) or enemy.is_dying():
+			continue
+		if _arc_distance(enemy.surface_dir, _player.surface_dir) <= shockwave_radius:
+			enemy.knock_back(_player.surface_dir, shockwave_distance)
 
 
 func _on_player_shield_changed(charges: int) -> void:

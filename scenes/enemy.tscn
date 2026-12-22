@@ -1,10 +1,10 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/enemy.gd" id="1_enemy"]
 
 [sub_resource type="SphereMesh" id="SphereMesh_shadow"]
-radius = 0.62
-height = 1.24
+radius = 0.66
+height = 1.32
 radial_segments = 14
 rings = 6
 
@@ -13,24 +13,54 @@ albedo_color = Color(0.02, 0.05, 0.09, 0.5)
 shading_mode = 0
 transparency = 1
 
-[sub_resource type="SphereMesh" id="SphereMesh_body"]
-radius = 0.62
-height = 1.24
+[sub_resource type="SphereMesh" id="SphereMesh_core"]
+radius = 0.4
+height = 0.8
 radial_segments = 20
 rings = 12
 
-[sub_resource type="StandardMaterial3D" id="Material_body"]
+[sub_resource type="StandardMaterial3D" id="Material_core"]
 resource_local_to_scene = true
 albedo_color = Color(0.88, 0.26, 0.32, 1)
-metallic = 0.15
-roughness = 0.5
+metallic = 0.2
+roughness = 0.45
 emission_enabled = true
 emission = Color(0.75, 0.12, 0.16, 1)
-emission_energy_multiplier = 0.7
+emission_energy_multiplier = 0.8
+
+[sub_resource type="TorusMesh" id="TorusMesh_ring"]
+inner_radius = 0.62
+outer_radius = 0.8
+rings = 32
+ring_segments = 10
+
+[sub_resource type="StandardMaterial3D" id="Material_ring"]
+resource_local_to_scene = true
+albedo_color = Color(0.98, 0.42, 0.44, 1)
+metallic = 0.35
+roughness = 0.35
+emission_enabled = true
+emission = Color(0.9, 0.24, 0.28, 1)
+emission_energy_multiplier = 1.1
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_spike"]
+top_radius = 0.0
+bottom_radius = 0.12
+height = 0.55
+radial_segments = 8
+rings = 1
+
+[sub_resource type="StandardMaterial3D" id="Material_spike"]
+albedo_color = Color(0.62, 0.2, 0.3, 1)
+metallic = 0.3
+roughness = 0.4
+emission_enabled = true
+emission = Color(0.5, 0.1, 0.18, 1)
+emission_energy_multiplier = 0.6
 
 [sub_resource type="SphereMesh" id="SphereMesh_eye"]
-radius = 0.17
-height = 0.34
+radius = 0.15
+height = 0.3
 radial_segments = 12
 rings = 6
 
@@ -39,25 +69,57 @@ albedo_color = Color(1, 0.96, 0.86, 1)
 roughness = 0.2
 emission_enabled = true
 emission = Color(1, 0.9, 0.6, 1)
-emission_energy_multiplier = 2.0
+emission_energy_multiplier = 2.2
 
 [node name="Enemy" type="Node3D"]
 script = ExtResource("1_enemy")
 
 [node name="Shadow" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.85, 0, 0, 0, 0.05, 0, 0, 0, 0.85, 0, 0.03, 0)
+transform = Transform3D(0.9, 0, 0, 0, 0.05, 0, 0, 0, 0.9, 0, 0.03, 0)
 cast_shadow = 0
 mesh = SubResource("SphereMesh_shadow")
 material_override = SubResource("Material_shadow")
 
-[node name="Body" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.62, 0)
+[node name="Core" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.52, 0)
 cast_shadow = 0
-mesh = SubResource("SphereMesh_body")
-material_override = SubResource("Material_body")
+mesh = SubResource("SphereMesh_core")
+material_override = SubResource("Material_core")
+
+[node name="Ring" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.52, 0)
+cast_shadow = 0
+mesh = SubResource("TorusMesh_ring")
+material_override = SubResource("Material_ring")
 
 [node name="Eye" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, -0.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.58, -0.42)
 cast_shadow = 0
 mesh = SubResource("SphereMesh_eye")
 material_override = SubResource("Material_eye")
+
+[node name="Spikes" type="Node3D" parent="."]
+
+[node name="North" type="MeshInstance3D" parent="Spikes"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.52, -0.62)
+cast_shadow = 0
+mesh = SubResource("CylinderMesh_spike")
+material_override = SubResource("Material_spike")
+
+[node name="South" type="MeshInstance3D" parent="Spikes"]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0.52, 0.62)
+cast_shadow = 0
+mesh = SubResource("CylinderMesh_spike")
+material_override = SubResource("Material_spike")
+
+[node name="East" type="MeshInstance3D" parent="Spikes"]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0.62, 0.52, 0)
+cast_shadow = 0
+mesh = SubResource("CylinderMesh_spike")
+material_override = SubResource("Material_spike")
+
+[node name="West" type="MeshInstance3D" parent="Spikes"]
+transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, -0.62, 0.52, 0)
+cast_shadow = 0
+mesh = SubResource("CylinderMesh_spike")
+material_override = SubResource("Material_spike")

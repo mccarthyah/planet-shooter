@@ -60,6 +60,21 @@ a straight grunt fight and wave 6 is a proper mixed bag:
 Enemies also steer apart from each other, so a pack spreads into a ring around you instead of
 collapsing into a single dot, and elites (the purple variant) can appear in any archetype.
 
+## Terrain
+
+The planet is not an empty ball: fourteen rock outcrops are scattered across it, each with a
+glowing crystal at the tip so you can pick them out from a distance. They are solid in both
+directions —
+
+* **Bullets stop on them.** Yours and the enemies' alike, and because the test is against the arc
+  a shot swept rather than the point it landed on, nothing gets through a rock by being fast.
+* **Bodies cannot pass through them.** The player, every enemy archetype and the boss are pushed
+  back out along the rock's edge, which means you slide around a rock instead of sticking to it.
+
+The layout is generated from a fixed seed, so it is the same planet every run, and a clear circle
+is always left around your landing spot: you never start a run inside a rock, and nothing spawns
+inside one either — enemies, pickups and bosses are all nudged clear before they appear.
+
 ## Bosses
 
 Every fifth wave a boss drops in: a big armoured body with its own health bar across the top of
@@ -132,6 +147,7 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
+| `scripts/terrain.gd` | The rock outcrops: a seeded layout, meshes built in code, and the two collision queries — `blocks_arc()` for shots and `resolve_move()` / `free_dir()` for bodies and spawns. |
 | `scripts/enemy.gd` | The six archetypes: pursuit, pack behaviour, the charger's windup/dash state machine, and the ranged enemies' hold-at-range-and-strafe behaviours. |
 | `scripts/boss.gd` | The wave boss: hover, radial burst, spiral stream and the charge attack, plus the health the HUD draws. |
 | `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability, power-ups, experience and the upgrade-tree effects. |
@@ -148,7 +164,8 @@ cheap, deterministic, and impossible to fall off.
 | `shaders/starfield.gdshader` | Procedural stars — no sky texture needed. |
 
 Frame order lives in `Game._simulate`: camera → player → drones → enemies and boss → bullets →
-pickups → hits. The camera must be updated first, because the sticks are camera-relative.
+pickups → hits. Every actor is moved and then pushed back out of any rock it walked into
+(`Game._place`), and every shot is tested against the rocks as it flies. The camera must be updated first, because the sticks are camera-relative.
 
 `_process` never simulates directly. It accumulates real time and runs whole `fixed_step` slices
 (60 a second, at most four per frame), so the game behaves the same on a 144 Hz desktop and on a
@@ -164,6 +181,8 @@ All of these are exported, so you can change them in the Inspector or in code:
 * `Game` — planet radius, spawn arc, spawn interval, waves, hit radii, score, the difficulty
   ramp (`waves_per_health_bonus`, `max_enemy_health_bonus`, `elite_chance_per_wave`) and the
   pickup cadence (`pickup_first_delay`, `pickup_interval_*`, `max_pickups`, `pickup_collect_distance`).
+* In `scenes/terrain.tscn` / `scripts/terrain.gd`: `rock_count`, `rock_radius_min/max`,
+  `rock_gap`, `spawn_clearance` and `layout_seed`. Change the seed for a different planet.
 * `Player` — speed, turn speed, fire rate, health, invulnerability, rapid-fire strength and
   duration, shield charges, regeneration interval, slipstream bonus.
 * `Game` — experience per kill, the spread angle, and the impact-pulse radius and distance.

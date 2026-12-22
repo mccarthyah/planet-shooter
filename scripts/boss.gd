@@ -39,6 +39,8 @@ enum Charge { IDLE, WINDUP, DASH, RECOVER }
 @export var charge_time: float = 0.8
 @export var charge_recover: float = 0.8
 @export var hit_flash_time: float = 0.1
+## How wide the body is on the surface, used when terrain pushes it out of a rock.
+@export var body_radius: float = 1.3
 
 var surface_dir: Vector3 = Vector3.UP
 var heading: Vector3 = Vector3.FORWARD
@@ -103,6 +105,13 @@ func take_shots() -> Array[Vector3]:
 	var out := _shots.duplicate()
 	_shots.clear()
 	return out
+
+
+## Drops the boss at [param dir] without running its attacks - used by [Game]
+## after terrain has pushed it out of a rock.
+func place(dir: Vector3) -> void:
+	surface_dir = dir.normalized()
+	_apply_transform()
 
 
 ## Returns true when this hit was the killing blow.

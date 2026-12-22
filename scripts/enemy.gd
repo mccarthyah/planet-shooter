@@ -51,6 +51,8 @@ enum Charge { APPROACH, WINDUP, DASH, RECOVER }
 @export var charge_recover: float = 0.6
 ## Distance (world units along the surface) at which a charger commits.
 @export var charge_range: float = 9.0
+## How wide the body is on the surface, used when terrain pushes it out of a rock.
+@export var body_radius: float = 0.5
 
 var kind: Kind = Kind.GRUNT
 var surface_dir: Vector3 = Vector3.UP
@@ -130,6 +132,7 @@ func apply_kind(p_kind: Kind) -> void:
 	contact_damage = int(stats["damage"])
 	_base_size = float(stats["size"])
 	_size = _base_size
+	body_radius = 0.5 * _base_size
 	keep_distance = float(stats["keep"])
 	fire_interval = float(stats["fire"])
 	_shot_cooldown = fire_interval
@@ -158,6 +161,7 @@ func set_tier(extra_health: int, make_elite: bool) -> void:
 	contact_damage += 1
 	speed *= elite_speed_scale
 	_size = _base_size * maxf(elite_size, 1.0)
+	body_radius = 0.5 * _size
 	_apply_elite_look()
 
 
@@ -189,6 +193,13 @@ func step(delta: float, target_dir: Vector3, push: Vector3 = Vector3.ZERO) -> vo
 		var step_angle := speed * delta / maxf(radius, 1.0)
 		surface_dir = SphereMath.advance_dir(surface_dir, heading, step_angle)
 	_update_flash(delta)
+	_apply_transform()
+
+
+## Drops the body at [param dir] without moving it along its own heading - used
+## by [Game] after terrain has pushed it out of a rock.
+func place(dir: Vector3) -> void:
+	surface_dir = dir.normalized()
 	_apply_transform()
 
 

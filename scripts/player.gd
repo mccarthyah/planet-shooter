@@ -46,6 +46,8 @@ signal died()
 @export var max_bonus_satellites: int = 2
 ## Seconds a SATELLITE pickup keeps its drone alive.
 @export var satellite_pickup_seconds: float = 15.0
+## How wide the ship is on the surface, used when terrain pushes it out of a rock.
+@export var body_radius: float = 0.55
 
 ## Where the player sits on the planet (unit vector, planet centre -> player).
 var surface_dir: Vector3 = Vector3.UP
@@ -209,6 +211,13 @@ func step(delta: float) -> void:
 
 	if wants_fire and _fire_cooldown <= 0.0:
 		_fire()
+
+
+## Drops the ship at [param dir] without moving it under its own power - used by
+## [Game] after terrain has pushed it out of a rock.
+func place(dir: Vector3) -> void:
+	surface_dir = dir.normalized()
+	_apply_transform()
 
 
 ## Seconds between shots right now: rapid fire and SLIPSTREAM shorten it.

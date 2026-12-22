@@ -25,6 +25,11 @@ extends Node3D
 ## Bullets are collided against the arc they swept since the previous slice, not
 ## against the point they landed on, so no shot can tunnel past an enemy.
 ##
+## The planet is not empty: [Terrain] scatters solid rock across it. Rocks stop
+## shots (either side's) and block movement, so every actor is moved and then
+## pushed back out of any rock it walked into, which makes the world play like a
+## battlefield instead of an open ball.
+##
 ## The game pauses itself when the window loses focus, so tabbing away on a phone
 ## (or into another browser tab) never costs the player a run.
 ##
@@ -131,6 +136,7 @@ const BOSS_SCENE: PackedScene = preload("res://scenes/boss.tscn")
 @export var pickup_collect_distance: float = 1.6
 
 @onready var _planet: MeshInstance3D = $Planet
+@onready var _terrain: Terrain = $Terrain
 @onready var _starfield: MeshInstance3D = $Starfield
 @onready var _camera_rig: ChaseCamera = $ChaseCamera
 @onready var _camera: Camera3D = $ChaseCamera/Camera3D
@@ -203,7 +209,9 @@ func _simulate(delta: float) -> void:
 	_stasis_time = maxf(0.0, _stasis_time - delta)
 	var enemy_clock := delta * (stasis_factor if _stasis_time > 0.0 else 1.0)
 	_camera_rig.follow(_player.global_position, _player.surface_dir, delta)
+	var player_from := _player.surface_dir
 	_player.step(delta)
+	_place(_player, player_from, _player.surface_dir, _player.body_radius)
 	_sync_satellites()
 	_step_enemies(enemy_clock)
 	_step_boss(enemy_clock)
@@ -308,6 +316,10 @@ func _start_run() -> void:
 
 
 func _configure_world() -> void:
+	# Rock layout first: everything else (spawns, the player's landing spot) is
+	# positioned around it.
+	_terrain.build(planet_radius)
+
 	# Keep the meshes in sync with the single source of truth: planet_radius.
 	var planet_mesh := _planet.mesh as SphereMesh
 	if planet_mesh != null:
@@ -328,7 +340,9 @@ func _step_enemies(delta: float) -> void:
 	for enemy in _enemies:
 		if not is_instance_valid(enemy) or enemy.is_dying():
 			continue
+		var from_dir := enemy.surface_dir
 		enemy.step(delta, _player.surface_dir, enemy.separation)
+		_place(enemy, from_dir, enemy.surface_dir, enemy.body_radius)
 		if enemy.wants_to_fire():
 			var aim := SphereMath.project_tangent(_player.surface_dir - enemy.surface_dir, enemy.surface_dir)
 			if aim.length_squared() > 0.000001:
@@ -368,7 +382,9 @@ func _apply_separation() -> void:
 func _step_boss(delta: float) -> void:
 	if not _boss_alive():
 		return
+	var boss_from := _boss.surface_dir
 	_boss.step(delta, _player.surface_dir)
+	_place(_boss, boss_from, _boss.surface_dir, _boss.body_radius)
 	for heading in _boss.take_shots():
 		_fire_enemy_shot(_boss.surface_dir, heading)
 
@@ -377,9 +393,29 @@ func _step_bullets(delta: float) -> void:
 	for bullet in _bullets:
 		if is_instance_valid(bullet):
 			bullet.step(delta)
+			_block_on_terrain(bullet)
 	for bullet in _enemy_bullets:
 		if is_instance_valid(bullet):
 			bullet.step(delta)
+			_block_on_terrain(bullet)
+
+
+## A shot that ran into a rock stops there. The test uses the arc it swept, so
+## nothing gets through a rock by being fast.
+func _block_on_terrain(bullet: Bullet) -> void:
+	if not bullet.alive:
+		return
+	if _terrain.blocks_arc(bullet.previous_dir, bullet.surface_dir):
+		bullet.alive = false
+
+
+## Terrain resolution for one actor: if the move would put the body inside a rock,
+## slide it around the rock instead (see [method Terrain.resolve_move]).
+func _place(actor: Node3D, from_dir: Vector3, to_dir: Vector3, body_radius: float) -> void:
+	var resolved := _terrain.resolve_move(from_dir, to_dir, body_radius)
+	if resolved.is_equal_approx(to_dir):
+		return
+	actor.call("place", resolved)
 
 
 func _fire_enemy_shot(at_dir: Vector3, heading: Vector3) -> void:
@@ -523,7 +559,7 @@ func _spawn_enemy() -> void:
 		var spawn_dir := SphereMath.advance_dir(
 			_player.surface_dir, bearing, arc / maxf(planet_radius, 1.0)
 		)
-		_spawn_enemy_of_kind(kind, spawn_dir)
+		_spawn_enemy_of_kind(kind, _terrain.free_dir(spawn_dir, 0.9))
 
 
 ## Instantiates one enemy of [param kind] at [param spawn_dir] and applies the
@@ -581,7 +617,11 @@ func _spawn_boss() -> void:
 	var boss := BOSS_SCENE.instantiate() as Boss
 	_entities.add_child(boss)
 	var grade := maxi(floori(float(_wave) / float(boss_every_waves)), 1) - 1
-	boss.setup(spawn_dir, planet_radius, boss_base_health + boss_health_per_boss * grade)
+	boss.setup(
+		_terrain.free_dir(spawn_dir, 2.0),
+		planet_radius,
+		boss_base_health + boss_health_per_boss * grade
+	)
 	_boss = boss
 	_boss_wave = _wave
 	_hud.show_message("BOSS INCOMING", 1.8)
@@ -634,7 +674,7 @@ func _spawn_pickup() -> void:
 	var spawn_dir := SphereMath.advance_dir(_player.surface_dir, bearing, arc / maxf(planet_radius, 1.0))
 	var pickup := PICKUP_SCENE.instantiate() as Pickup
 	_entities.add_child(pickup)
-	pickup.setup(_roll_pickup_kind(), spawn_dir, planet_radius)
+	pickup.setup(_roll_pickup_kind(), _terrain.free_dir(spawn_dir, 0.7), planet_radius)
 	_pickups.append(pickup)
 
 
@@ -833,7 +873,7 @@ func _drop_experience(at_dir: Vector3, amount: int) -> void:
 		return
 	var orb := PICKUP_SCENE.instantiate() as Pickup
 	_entities.add_child(orb)
-	orb.setup(Pickup.Kind.EXPERIENCE, at_dir, planet_radius, amount)
+	orb.setup(Pickup.Kind.EXPERIENCE, _terrain.free_dir(at_dir, 0.4), planet_radius, amount)
 	_pickups.append(orb)
 
 

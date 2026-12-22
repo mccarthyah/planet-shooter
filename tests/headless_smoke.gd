@@ -10,7 +10,8 @@ extends Node
 ## power-up pickups, the wave-by-wave enemy tiers, experience, the level-up
 ## choice flow, the upgrade trees with their five-level milestone perks, the six
 ## enemy archetypes and what makes each behave differently, enemy shots, the
-## swept-arc collision test, the fixed timestep, the focus pause and the boss.
+## swept-arc collision test, the fixed timestep, the focus pause, the boss, and the
+## rocky terrain that blocks both bullets and movement.
 ##
 ## Run it (no display needed):
 ##   godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn
@@ -49,6 +50,7 @@ var _did_power_ups: bool = false
 var _did_upgrades: bool = false
 var _did_enemies: bool = false
 var _did_boss: bool = false
+var _did_terrain: bool = false
 
 
 func _ready() -> void:
@@ -446,6 +448,10 @@ func _process(delta: float) -> void:
 		_swept_collisions()
 		_fixed_timestep()
 
+	if _elapsed > 4.4 and not _did_terrain:
+		_did_terrain = true
+		_terrain_checks()
+
 	if _elapsed > 4.6 and not _did_boss:
 		_did_boss = true
 		_boss_fight()
@@ -518,6 +524,29 @@ func _spawn_test_enemy(kind: Enemy.Kind, dir: Vector3) -> Enemy:
 	var enemy := _game.call("_spawn_enemy_of_kind", kind, dir) as Enemy
 	enemy.set_tier(0, false)
 	return enemy
+
+
+## A direction with a wide berth around every rock, so the "nothing blocks this"
+## check cannot trip over a different rock by accident.
+func _open_dir(terrain: Terrain, rocks: Array) -> Vector3:
+	var widest := 0.0
+	for rock in rocks:
+		widest = maxf(widest, rock.radius)
+	for i in range(400):
+		var candidate := Vector3(
+			randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)
+		)
+		if candidate.length_squared() < 0.05:
+			continue
+		candidate = candidate.normalized()
+		var clear := true
+		for rock in rocks:
+			if rock.dir.angle_to(candidate) * terrain.radius < widest + rock.radius + 2.0:
+				clear = false
+				break
+		if clear:
+			return candidate
+	return Vector3.ZERO
 
 
 func _clear_enemies() -> void:
@@ -615,6 +644,81 @@ func _fixed_timestep() -> void:
 		_game.call("_simulate", _game.fixed_step)
 	_check("one simulated second still walks the enemy in", walker.surface_dir.angle_to(_player.surface_dir) < gap_before)
 	_clear_enemies()
+
+
+# --- terrain ------------------------------------------------------------------
+
+func _terrain_checks() -> void:
+	var terrain := _game.get_node("Terrain") as Terrain
+	_check("the planet has terrain", terrain != null)
+	if terrain == null:
+		return
+	var rocks := terrain.rocks()
+	_check("rocks were scattered across the planet", rocks.size() == terrain.rock_count)
+	var all_placed := true
+	for rock in rocks:
+		if absf(rock.dir.length() - 1.0) > ATOL or rock.radius <= 0.0:
+			all_placed = false
+	_check("every rock sits on the surface with a real radius", all_placed)
+	_check("the landing circle is kept clear", not terrain.overlaps(Vector3.UP, terrain.spawn_clearance))
+	_check("the player starts outside every rock", not terrain.overlaps(Vector3.UP, _player.body_radius))
+
+	if rocks.is_empty():
+		return
+	var rock: Terrain.Rock = rocks[0]
+	var bearing := SphereMath.tangent_hint(rock.dir)
+
+	# --- bullets ---------------------------------------------------------
+	var outside := (rock.radius + 2.0) / _game.planet_radius
+	var before := SphereMath.advance_dir(rock.dir, bearing, -outside)
+	var after := SphereMath.advance_dir(rock.dir, bearing, outside)
+	_check("a shot through a rock is blocked", terrain.blocks_arc(before, after))
+	_check("a shot that skipped over a rock is still blocked", terrain.blocks_arc(before, after) and not terrain.overlaps(after))
+	var wide_open := _open_dir(terrain, rocks)
+	if wide_open != Vector3.ZERO:
+		var open_next := SphereMath.advance_dir(wide_open, SphereMath.tangent_hint(wide_open), 0.05)
+		_check("a shot out in the open is not blocked", not terrain.blocks_arc(wide_open, open_next))
+
+	var shot := BULLET_SCENE.instantiate() as Bullet
+	_game.get_node("Entities").add_child(shot)
+	shot.setup(rock.dir, bearing, _game.planet_radius)
+	shot.previous_dir = before
+	shot.surface_dir = after
+	_game.call("_block_on_terrain", shot)
+	_check("the game kills a shot that hits a rock", not shot.alive)
+	shot.queue_free()
+
+	# --- movement --------------------------------------------------------
+	var standing := SphereMath.advance_dir(rock.dir, bearing, (rock.radius + 1.5) / _game.planet_radius)
+	_player.place(standing)
+	var resolved := terrain.resolve_move(standing, rock.dir, _player.body_radius)
+	_check("terrain pushes a body out of a rock", not terrain.overlaps(resolved, _player.body_radius))
+	_check("pushing out slides instead of teleporting", resolved.angle_to(standing) < 0.5)
+	_check("the body ends up on the rock's edge", resolved.angle_to(rock.dir) * _game.planet_radius >= rock.radius - ATOL)
+
+	var enemies := _game_enemies()
+	enemies.clear()
+	var walker := _game.call("_spawn_enemy_of_kind", Enemy.Kind.GRUNT, standing) as Enemy
+	_game.call("_place", walker, walker.surface_dir, rock.dir, walker.body_radius)
+	_check("an enemy cannot walk into a rock", not terrain.overlaps(walker.surface_dir, walker.body_radius))
+	_check("an enemy blocked by terrain stays on the near side", walker.surface_dir.angle_to(standing) < 0.5)
+	_clear_enemies()
+
+	# --- spawning --------------------------------------------------------
+	var pickups := _game_pickups()
+	pickups.clear()
+	for i in range(6):
+		_game.call("_spawn_pickup")
+	var spawned_clear := true
+	for pickup in pickups:
+		if terrain.overlaps(pickup.surface_dir, 0.0):
+			spawned_clear = false
+	_check("pickups never spawn inside a rock", spawned_clear and pickups.size() == 6)
+	for pickup in pickups:
+		if is_instance_valid(pickup):
+			pickup.queue_free()
+	pickups.clear()
+	_player.reset(Vector3.UP, _game.planet_radius)
 
 
 # --- the boss -----------------------------------------------------------------

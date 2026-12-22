@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/chase_camera.gd" id="2_camera"]
@@ -7,6 +7,7 @@
 [ext_resource type="Shader" path="res://shaders/planet.gdshader" id="5_planet"]
 [ext_resource type="Shader" path="res://shaders/starfield.gdshader" id="6_stars"]
 [ext_resource type="Script" path="res://scripts/touch_sticks.gd" id="7_touch"]
+[ext_resource type="PackedScene" path="res://scenes/terrain.tscn" id="8_terrain"]
 
 [sub_resource type="Environment" id="Environment_space"]
 background_mode = 1
@@ -54,6 +55,8 @@ material_override = SubResource("ShaderMaterial_planet")
 cast_shadow = 0
 mesh = SubResource("SphereMesh_stars")
 material_override = SubResource("ShaderMaterial_stars")
+
+[node name="Terrain" parent="." instance=ExtResource("8_terrain")]
 
 [node name="ChaseCamera" type="Node3D" parent="."]
 script = ExtResource("2_camera")

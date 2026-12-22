@@ -75,17 +75,22 @@ jobs:
       - name: Import project
         run: godot --headless --path . --import || true
 
-      - name: Smoke test (headless run)
+      - name: Gameplay self-test (headless)
         run: |
-          set -o pipefail
-          # 900 frames at a fixed 60 fps = 15 seconds of simulated play. Any
-          # GDScript error is fatal for the build.
-          godot --headless --path . --fixed-fps 60 --quit-after 900 2>&1 | tee /tmp/smoke.log
-          if grep -qE "SCRIPT ERROR|Parse Error|Failed to (load|instantiate)|Cannot open file" /tmp/smoke.log; then
-            echo "::error::Runtime errors detected in the headless run (see log above)"
+          set -uo pipefail
+          godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn 2>&1 | tee /tmp/test.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Headless gameplay self-test"
+            echo '```'
+            grep -E "^\[SMOKE\]|SCRIPT ERROR|Parse Error" /tmp/test.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || grep -qE "SCRIPT ERROR|Parse Error" /tmp/test.log; then
+            echo "::error::Self-test failed (godot exit code $status)"
             exit 1
           fi
-          echo "Headless run clean."
+          echo "Self-test passed."
 
       - name: Export web build
         run: |

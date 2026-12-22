@@ -113,6 +113,19 @@ exported as plain text (no encryption) so the build keeps working without extra 
 * Feel: screen shake on hit, muzzle flash, hit sparks, a death "pop" particle.
 * Progression: waves currently only scale speed and spawn rate — add weapon tiers or upgrades.
 
+## Continuous integration
+
+`.github/workflows/web-build.yml` builds and publishes the web export on every push to
+`main` or this feature branch:
+
+* downloads Godot 4.8 and the single-threaded web export template on the runner (both cached),
+* runs `tests/headless_smoke.tscn`, a headless gameplay self-test that drives the real game for
+  five seconds of fixed-step simulation and asserts the boring-but-important invariants
+  (the player runs and stays planted on the sphere, the camera keeps it centred, aiming fires,
+  enemies spawn, bullets connect, damage and invulnerability behave). Run it locally with
+  `godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn`,
+* exports the `Web` preset and publishes it to GitHub Pages.
+
 ## Status
 
 Written against Godot 4.8 (verified: GDScript parses cleanly and the sphere/camera/bullet

@@ -46,6 +46,37 @@ static func advance_dir(dir: Vector3, heading: Vector3, angle: float) -> Vector3
 	return moved.normalized()
 
 
+## Angular distance (radians) from [param point] to the great-circle segment that
+## runs from [param from_dir] to [param to_dir].
+##
+## A projectile only ever knows where it was and where it ended up, so testing the
+## point it landed on would let a fast shot skip straight past an enemy that sat
+## between the two. Testing the swept arc cannot: the distance is zero whenever the
+## target is anywhere along the line the shot just travelled.
+static func segment_distance(point: Vector3, from_dir: Vector3, to_dir: Vector3) -> float:
+	var a := from_dir.normalized()
+	var b := to_dir.normalized()
+	var p := point.normalized()
+	var normal := a.cross(b)
+	if normal.length_squared() < EPSILON * EPSILON:
+		return minf(p.angle_to(a), p.angle_to(b))
+	normal = normal.normalized()
+	# How far the point sits off the segment's great circle.
+	var off_plane := asinf(clampf(p.dot(normal), -1.0, 1.0))
+	var in_plane := p - normal * p.dot(normal)
+	if in_plane.length_squared() < EPSILON * EPSILON:
+		# Right on the axis: every point of the circle is 90 degrees away.
+		return PI * 0.5
+	in_plane = in_plane.normalized()
+	var span_a := in_plane.angle_to(a)
+	var span_b := in_plane.angle_to(b)
+	# The point is inside the arc when it is not further from either end than the
+	# two ends are from each other.
+	if span_a + span_b <= a.angle_to(b) + EPSILON:
+		return absf(off_plane)
+	return minf(p.angle_to(a), p.angle_to(b))
+
+
 ## Companion of [method advance_dir]: rotates the heading by the same angle so it
 ## stays tangent to the surface while we travel along a great circle.
 static func transport_heading(dir: Vector3, heading: Vector3, angle: float) -> Vector3:

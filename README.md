@@ -40,9 +40,33 @@ thumb down, that thumb's ring jumps to the touch point and follows it, so you ne
 a fixed pad. The sticks are read in `scripts/touch_sticks.gd` and merged with the keyboard /
 gamepad actions by `TwinStickInput`, which means all three input methods stay live at once.
 
-Enemies spawn just beyond the horizon and walk towards you. Each hit squashes them, three
-hits kill a fresh one, twelve kills starts the next wave. Touching an enemy costs one of your
-five hearts.
+Enemies spawn just beyond the horizon and come for you. Each hit squashes them and twelve kills
+starts the next wave; touching an enemy costs one of your five hearts.
+
+## Enemies
+
+Six archetypes, each of which asks a different question. They unlock over the waves, so wave 1 is
+a straight grunt fight and wave 6 is a proper mixed bag:
+
+| Archetype | Unlocks | What it does | What you do about it |
+| --- | --- | --- | --- |
+| **Grunt** (red) | wave 1 | Walks straight at you | Back off and shoot |
+| **Swarm** (yellow) | wave 2 | Small, quick, cheap; arrives three at a time | Clear the pack before it surrounds you |
+| **Charger** (orange) | wave 3 | Winds up in place, then dashes at you | Sidestep the dash, punish the recovery |
+| **Sniper** (cyan) | wave 4 | Keeps 11 units away and fires single shots | Close the distance, or fight on the move |
+| **Tank** (steel) | wave 5 | Slow, armoured, bites for two hearts | Kite it while you kill the rest |
+| **Orbiter** (violet) | wave 5 | Strafes a ring around you and fires | Keep moving so the ring can't settle |
+
+Enemies also steer apart from each other, so a pack spreads into a ring around you instead of
+collapsing into a single dot, and elites (the purple variant) can appear in any archetype.
+
+## Bosses
+
+Every fifth wave a boss drops in: a big armoured body with its own health bar across the top of
+the screen, and the wave will not roll on until it is dead. It cycles three attacks — a 12-shot
+radial burst, a spiral stream that sweeps the planet as it turns, and a telegraphed charge that
+hits for two hearts — and every boss after the first brings more health. Killing it pays a wave
+bonus, and it scatters a ring of experience.
 
 ## Experience, levels and upgrade trees
 
@@ -93,6 +117,8 @@ Meanwhile the waves ramp up in three ways:
 * **Elites** — from wave 2 on, a growing share of spawns (6% per wave, capped at 45%) are
   purple elites: 32% bigger, one extra hit point, bite for two hearts instead of one and
   are a little slower, so they are shootable. An elite is worth three normal kills.
+* **Archetypes** — swarm from wave 2, chargers from 3, snipers from 4, tanks and orbiters
+  from 5, and a boss every fifth wave.
 
 ---
 
@@ -105,24 +131,31 @@ cheap, deterministic, and impossible to fall off.
 
 | Piece | What it does |
 | --- | --- |
-| `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, parallel transport, building the up/forward basis, random bearings. |
+| `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
+| `scripts/enemy.gd` | The six archetypes: pursuit, pack behaviour, the charger's windup/dash state machine, and the ranged enemies' hold-at-range-and-strafe behaviours. |
+| `scripts/boss.gd` | The wave boss: hover, radial burst, spiral stream and the charge attack, plus the health the HUD draws. |
 | `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability, power-ups, experience and the upgrade-tree effects. |
 | `scripts/chase_camera.gd` | Hovers `distance` above the player along the surface normal and looks down, so the player is always centred. The "up" vector is parallel transported as you travel, which is what stops the view from flipping or spinning when you cross the poles. |
 | `scripts/bullet.gd` | Shots fly along great circles (not straight lines), so they visibly arc over the curvature and can still hit something around the horizon. |
-| `scripts/enemy.gd` | Walks the great circle towards the player, squashes when hit, shrinks away when killed. `set_tier()` gives it the wave's extra health and the elite treatment (bigger, purple, hits harder). |
 | `scripts/pickup.gd` | Collectibles that float above the surface and bob: health, rapid fire, shield, experience, magnet, nova, stasis and satellite. Kinds are one enum value plus a colour, a label and one line in `Game._apply_pickup()`. |
 | `scripts/satellite.gd` | An orbiting gun on a great circle above the surface: it circles the player, spins for show and hands `Game` the heading of the enemy it should shoot. |
 | `scripts/upgrades.gd` | The five upgrade trees as pure data: colours, per-level bonuses, the milestone perk names/texts and the card dictionaries the HUD renders. |
-| `scripts/hud.gd` | Also owns the level-up screen: three cards, keyboard / gamepad / mouse / tap input, hit-testing by card rectangle. |
+| `scripts/hud.gd` | Score / wave / health bar / boss bar / power-ups / messages, all built in code so no assets need importing, plus the level-up screen: three cards with keyboard / gamepad / mouse / tap input and hit-testing by card rectangle. |
 | `scripts/game.gd` | The director: frame order, spawning, waves, hit resolution, score, restart. |
-| `scripts/hud.gd` | Score / wave / health bar / messages, built in code so no assets need importing. |
 | `scripts/twin_stick_input.gd` | Reads the sticks and (re)creates the input actions at runtime, so the game still works even if the input map is missing. |
 | `scripts/touch_sticks.gd` | The on-screen twin sticks for phones/tablets: raw touch events in, two screen-space vectors out (plus tap-to-restart). |
 | `shaders/planet.gdshader` | The la/lo grid that makes movement readable (a plain sphere looks static while you run). |
 | `shaders/starfield.gdshader` | Procedural stars — no sky texture needed. |
 
-Frame order lives in `Game._process`: camera → player → enemies → bullets → hits. The camera
-must be updated first, because the sticks are camera-relative.
+Frame order lives in `Game._simulate`: camera → player → drones → enemies and boss → bullets →
+pickups → hits. The camera must be updated first, because the sticks are camera-relative.
+
+`_process` never simulates directly. It accumulates real time and runs whole `fixed_step` slices
+(60 a second, at most four per frame), so the game behaves the same on a 144 Hz desktop and on a
+phone that is dropping frames — and a long frame cannot skip a collision test. Bullets test the
+arc they swept since the previous slice (`SphereMath.segment_distance`), not the point they
+landed on, so no shot can tunnel past an enemy. Tabbing away pauses the run, and coming back
+resumes it.
 
 ### Tuning
 

@@ -8,7 +8,9 @@ extends Node
 ## camera keeping the player centred, aiming/firing, spawning, bullet hits,
 ## damage, invulnerability, the touch stick layer that the web build uses,
 ## power-up pickups, the wave-by-wave enemy tiers, experience, the level-up
-## choice flow and the upgrade trees with their five-level milestone perks.
+## choice flow, the upgrade trees with their five-level milestone perks, the six
+## enemy archetypes and what makes each behave differently, enemy shots, the
+## swept-arc collision test, the fixed timestep, the focus pause and the boss.
 ##
 ## Run it (no display needed):
 ##   godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn
@@ -45,6 +47,8 @@ var _did_damage: bool = false
 var _did_touch: bool = false
 var _did_power_ups: bool = false
 var _did_upgrades: bool = false
+var _did_enemies: bool = false
+var _did_boss: bool = false
 
 
 func _ready() -> void:
@@ -434,8 +438,238 @@ func _process(delta: float) -> void:
 			tree_text.contains("ORBIT 4") and tree_text.contains("LUCK 5") and tree_text.contains("GUNS 1")
 		)
 
+	if _elapsed > 4.2 and not _did_enemies:
+		_did_enemies = true
+		_enemy_archetypes()
+		_enemy_separation()
+		_enemy_shots()
+		_swept_collisions()
+		_fixed_timestep()
+
+	if _elapsed > 4.6 and not _did_boss:
+		_did_boss = true
+		_boss_fight()
+		_focus_pause()
+
 	if _elapsed > RUN_TIME:
 		_finish()
+
+
+# --- enemy archetypes ---------------------------------------------------------
+
+func _enemy_archetypes() -> void:
+	var grunt := Enemy.preset(Enemy.Kind.GRUNT)
+	var tank := Enemy.preset(Enemy.Kind.TANK)
+	var swarm := Enemy.preset(Enemy.Kind.SWARM)
+	_check("every archetype has its own stats", int(tank["health"]) > int(grunt["health"]) and float(swarm["speed"]) > float(tank["speed"]))
+	_check("ranged archetypes carry a fire rate", float(Enemy.preset(Enemy.Kind.SNIPER)["fire"]) > 0.0 and float(Enemy.preset(Enemy.Kind.GRUNT)["fire"]) == 0.0)
+	_check("every archetype has its own colour", Enemy.color_for(Enemy.Kind.TANK) != Enemy.color_for(Enemy.Kind.GRUNT))
+
+	var dir := _far_dir()
+	var tank_body := _spawn_test_enemy(Enemy.Kind.TANK, dir)
+	_check("a tank is slow, armoured and bites for two", tank_body.max_health == 8 and tank_body.contact_damage == 2 and tank_body.speed < 3.0)
+	var swarm_body := _spawn_test_enemy(Enemy.Kind.SWARM, dir)
+	_check("a swarmling is small and quick", swarm_body.max_health == 2 and swarm_body.speed > 4.0)
+
+	# A sniper keeps its distance from the player and eventually shoots.
+	var close_dir := SphereMath.advance_dir(
+		_player.surface_dir, SphereMath.tangent_hint(_player.surface_dir), 2.0 / _game.planet_radius
+	)
+	var sniper := _spawn_test_enemy(Enemy.Kind.SNIPER, close_dir)
+	_check("a sniper is a ranged enemy", sniper.is_ranged())
+	var close_before := sniper.surface_dir.angle_to(_player.surface_dir)
+	for i in range(20):
+		sniper.step(1.0 / 60.0, _player.surface_dir)
+	_check("a sniper backs off when you close in", sniper.surface_dir.angle_to(_player.surface_dir) > close_before)
+	for i in range(200):
+		sniper.step(1.0 / 60.0, _player.surface_dir)
+	_check("a sniper reloads and asks to shoot", sniper.wants_to_fire())
+
+	# An orbiter circles instead of closing in.
+	var ring_dir := SphereMath.advance_dir(
+		_player.surface_dir, SphereMath.tangent_hint(_player.surface_dir), 6.0 / _game.planet_radius
+	)
+	var orbiter := _spawn_test_enemy(Enemy.Kind.ORBITER, ring_dir)
+	var orbiter_start := orbiter.surface_dir
+	var orbit_gap := orbiter.surface_dir.angle_to(_player.surface_dir)
+	for i in range(120):
+		orbiter.step(1.0 / 60.0, _player.surface_dir)
+	_check("an orbiter strafes around the player", orbiter.surface_dir.angle_to(orbiter_start) > 0.01)
+	_check(
+		"an orbiter holds its ring",
+		absf(orbiter.surface_dir.angle_to(_player.surface_dir) - orbit_gap) < 0.35
+	)
+
+	# A charger telegraphs before it dashes.
+	var charger := _spawn_test_enemy(Enemy.Kind.CHARGER, SphereMath.advance_dir(
+		_player.surface_dir, SphereMath.tangent_hint(_player.surface_dir), 5.0 / _game.planet_radius
+	))
+	charger.step(1.0 / 60.0, _player.surface_dir)
+	_check("a charger winds up before it dashes", charger.charge_state == Enemy.Charge.WINDUP)
+	for i in range(40):
+		charger.step(1.0 / 60.0, _player.surface_dir)
+	_check("the windup turns into a dash", charger.charge_state == Enemy.Charge.DASH and charger.speed > 10.0)
+	_check("a charger is worth hitting", charger.max_health == 4)
+
+	_clear_enemies()
+
+
+func _spawn_test_enemy(kind: Enemy.Kind, dir: Vector3) -> Enemy:
+	var enemy := _game.call("_spawn_enemy_of_kind", kind, dir) as Enemy
+	enemy.set_tier(0, false)
+	return enemy
+
+
+func _clear_enemies() -> void:
+	var enemies := _game_enemies()
+	for enemy in enemies:
+		if is_instance_valid(enemy):
+			enemy.queue_free()
+	enemies.clear()
+
+
+func _enemy_separation() -> void:
+	var enemies := _game_enemies()
+	enemies.clear()
+	var stack_dir := _far_dir()
+	var first := _spawn_test_enemy(Enemy.Kind.GRUNT, stack_dir)
+	var second := _spawn_test_enemy(Enemy.Kind.GRUNT, stack_dir)
+	_game.call("_apply_separation")
+	_check(
+		"stacked enemies are pushed apart",
+		first.separation.length() > 0.0 and second.separation.length() > 0.0
+	)
+	_check(
+		"the push points in opposite directions",
+		first.separation.dot(second.separation) < 0.0
+	)
+	_clear_enemies()
+
+
+func _enemy_shots() -> void:
+	_player.reset(_player.surface_dir, _game.planet_radius)
+	var shots := _game.get("_enemy_bullets") as Array
+	shots.clear()
+	var heading := SphereMath.tangent_hint(_player.surface_dir)
+	_game.call("_fire_enemy_shot", _player.surface_dir, heading)
+	_check("enemies can put a shot in the air", shots.size() == 1)
+	if shots.size() == 1:
+		_check("enemy shots are marked hostile", (shots[0] as Bullet).hostile)
+		# Park the shot on the player so the hit is deterministic.
+		(shots[0] as Bullet).previous_dir = _player.surface_dir
+		(shots[0] as Bullet).surface_dir = _player.surface_dir
+	var health_before := _player.health
+	_game.call("_resolve_enemy_shots")
+	_check("an enemy shot on the player costs a heart", _player.health == health_before - 1)
+	_check("the shot is spent on the hit", not (shots[0] as Bullet).alive)
+
+	_player.reset(_player.surface_dir, _game.planet_radius)
+	_player.add_shield(1)
+	var shielded := _player.health
+	shots.clear()
+	_game.call("_fire_enemy_shot", _player.surface_dir, heading)
+	if shots.size() == 1:
+		(shots[0] as Bullet).previous_dir = _player.surface_dir
+		(shots[0] as Bullet).surface_dir = _player.surface_dir
+	_game.call("_resolve_enemy_shots")
+	_check("a shield eats an enemy shot", _player.health == shielded and _player.shield_charges == 0)
+	shots.clear()
+	_player.reset(_player.surface_dir, _game.planet_radius)
+
+
+func _swept_collisions() -> void:
+	var point := Vector3(0.0, 1.0, 0.0)
+	var from_dir := SphereMath.advance_dir(point, Vector3(1.0, 0.0, 0.0), 0.15)
+	var to_dir := SphereMath.advance_dir(point, Vector3(1.0, 0.0, 0.0), -0.15)
+	_check("the swept arc runs through the point it passed over", SphereMath.segment_distance(point, from_dir, to_dir) < ATOL)
+	_check("the swept arc misses what is off to the side", SphereMath.segment_distance(Vector3(0.0, 0.0, 1.0), from_dir, to_dir) > 0.5)
+
+	# A shot that jumped clean over an enemy still registers the hit.
+	var enemies := _game_enemies()
+	enemies.clear()
+	var target := _spawn_test_enemy(Enemy.Kind.TANK, point)
+	var health_before := target.health
+	var jump := BULLET_SCENE.instantiate() as Bullet
+	_game.get_node("Entities").add_child(jump)
+	jump.setup(from_dir, SphereMath.tangent_hint(point), _game.planet_radius)
+	jump.previous_dir = from_dir
+	jump.surface_dir = to_dir
+	_game_bullets().append(jump)
+	_check(
+		"a shot that skipped over an enemy still connects",
+		SphereMath.segment_distance(target.surface_dir, from_dir, to_dir) * _game.planet_radius < _game.bullet_hit_distance
+	)
+	_game.call("_resolve_bullet_hits")
+	_check("the swept hit lands", target.health < health_before or target.is_dying())
+	_clear_enemies()
+
+
+func _fixed_timestep() -> void:
+	_check("the world moves in fixed slices", _game.fixed_step > 0.0 and _game.max_steps_per_frame >= 1)
+	var enemies := _game_enemies()
+	enemies.clear()
+	var walker := _spawn_test_enemy(Enemy.Kind.GRUNT, _far_dir())
+	walker.set_tier(80, false)
+	var gap_before := walker.surface_dir.angle_to(_player.surface_dir)
+	for i in range(30):
+		_game.call("_simulate", _game.fixed_step)
+	_check("one simulated second still walks the enemy in", walker.surface_dir.angle_to(_player.surface_dir) < gap_before)
+	_clear_enemies()
+
+
+# --- the boss -----------------------------------------------------------------
+
+func _boss_fight() -> void:
+	(_game.get("_enemy_bullets") as Array).clear()
+	_clear_enemies()
+	_game.set("_wave", 5)
+	_game.set("_boss_wave", 0)
+	_game.set("_boss", null)
+	_game.call("_spawn_boss")
+	var boss := _game.get("_boss") as Boss
+	_check("wave 5 calls in a boss", boss != null)
+	if boss == null:
+		return
+	_check("the boss pools health for its grade", boss.max_health >= _game.boss_base_health and boss.health == boss.max_health)
+	_game.call("_refresh_hud")
+	_check("the boss bar is on screen", (_hud.get("_boss_label") as Label).visible)
+
+	# It cannot be walked past: the wave holds while it lives.
+	var wave_before := int(_game.get("_wave"))
+	_game.set("_kills", 9999)
+	_game.call("_check_wave")
+	_check("a live boss holds the wave open", int(_game.get("_wave")) == wave_before)
+
+	boss.step(3.0, _player.surface_dir)
+	var shots := boss.take_shots()
+	_check("the boss fires burst attacks", shots.size() > 0)
+
+	# Shots hurt it, and killing it pays out and frees the wave.
+	_player.reset(_player.surface_dir, _game.planet_radius)
+	var score_before := int(_game.get("_score"))
+	var guard := 0
+	while _game.get("_boss") != null and guard < 200:
+		guard += 1
+		var bullet := BULLET_SCENE.instantiate() as Bullet
+		_game.get_node("Entities").add_child(bullet)
+		bullet.setup(boss.surface_dir, SphereMath.tangent_hint(boss.surface_dir), _game.planet_radius)
+		_game_bullets().append(bullet)
+		_game.call("_resolve_bullet_hits")
+	_check("player shots can kill the boss", _game.get("_boss") == null)
+	_check("the boss pays out score", int(_game.get("_score")) > score_before)
+	_check("the boss bar goes away", not (_hud.get("_boss_label") as Label).visible)
+	_check("killing the boss frees the wave", int(_game.get("_wave")) > wave_before)
+	_clear_enemies()
+	_game.set("_kills", 0)
+	_game.set("_wave", 1)
+	_game.set("_boss_wave", 0)
+
+
+func _focus_pause() -> void:
+	_game.call("_notification", NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_check("losing focus pauses the run", not bool(_game.get("_focused")))
+	_game.call("_notification", NOTIFICATION_APPLICATION_FOCUS_IN)
+	_check("coming back resumes the run", bool(_game.get("_focused")))
 
 
 func _game_bullets() -> Array:

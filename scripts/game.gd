@@ -9,13 +9,24 @@ extends Node3D
 ## involved: all collisions are angular distances on the sphere, which is
 ## trivially cheap and never tunnels.
 ##
+## The world runs on a fixed timestep: however long the frame took, the sim is
+## advanced in whole [member fixed_step] slices (up to [member max_steps_per_frame]
+## of them). That keeps behaviour identical on a 144 Hz desktop and a phone that
+## is dropping frames, and it means a long frame cannot skip a collision test.
+##
 ## Frame order matters:
 ## [br]1. camera follows (so stick input matches what the player sees)
 ## [br]2. player steps
 ## [br]3. the orbiting drones catch up with the player, then fly and shoot
-## [br]4. enemies step (stasis slows their clock), bullets step
+## [br]4. enemies and the boss step (stasis slows their clock), bullets step
 ## [br]5. pickups are collected (experience may level the player up)
-## [br]6. hits are resolved
+## [br]6. hits are resolved, both player shots and enemy shots
+##
+## Bullets are collided against the arc they swept since the previous slice, not
+## against the point they landed on, so no shot can tunnel past an enemy.
+##
+## The game pauses itself when the window loses focus, so tabbing away on a phone
+## (or into another browser tab) never costs the player a run.
 ##
 ## The drones are [Satellite] nodes owned by this script: [Player] only says how
 ## many guns the ship has, [Game] spawns one node each, picks their targets and
@@ -29,6 +40,7 @@ const ENEMY_SCENE: PackedScene = preload("res://scenes/enemy.tscn")
 const BULLET_SCENE: PackedScene = preload("res://scenes/bullet.tscn")
 const PICKUP_SCENE: PackedScene = preload("res://scenes/pickup.tscn")
 const SATELLITE_SCENE: PackedScene = preload("res://scenes/satellite.tscn")
+const BOSS_SCENE: PackedScene = preload("res://scenes/boss.tscn")
 
 ## Radius of the battleground sphere. Everything else derives from it.
 @export var planet_radius: float = 30.0
@@ -71,6 +83,34 @@ const SATELLITE_SCENE: PackedScene = preload("res://scenes/satellite.tscn")
 @export var magnet_radius: float = 14.0
 @export var magnet_speed: float = 26.0
 
+## --- simulation --------------------------------------------------------------
+## Length of one simulation slice, in seconds. Everything that moves is advanced
+## in slices of this length, so the game plays the same at any frame rate.
+@export var fixed_step: float = 1.0 / 60.0
+## Most slices a single frame may catch up on; a longer stall is simply lost time.
+@export var max_steps_per_frame: int = 4
+
+## --- enemy shots -------------------------------------------------------------
+@export var enemy_bullet_speed: float = 21.0
+@export var enemy_bullet_lifetime: float = 2.4
+## Angular distance (world units) within which an enemy shot hits the player.
+@export var enemy_bullet_hit_distance: float = 1.0
+## How hard enemies push each other apart so a pack cannot stack into one point.
+@export var separation_radius: float = 2.4
+
+## --- bosses ------------------------------------------------------------------
+## A boss appears on every wave that is a multiple of this.
+@export var boss_every_waves: int = 5
+@export var boss_base_health: int = 36
+## Extra boss health for each boss after the first.
+@export var boss_health_per_boss: int = 20
+@export var boss_score: int = 400
+## Experience orbs the boss scatters when it dies.
+@export var boss_experience: int = 10
+## The boss is a big body, so shots count a little further out than for a grunt.
+@export var boss_hit_padding: float = 1.0
+@export var boss_contact_padding: float = 1.2
+
 ## --- difficulty ramp -------------------------------------------------------
 ## Every this many waves enemies gain one extra hit point.
 @export var waves_per_health_bonus: int = 3
@@ -102,6 +142,8 @@ var _enemies: Array[Enemy] = []
 var _bullets: Array[Bullet] = []
 var _pickups: Array[Pickup] = []
 var _satellites: Array[Satellite] = []
+var _enemy_bullets: Array[Bullet] = []
+var _boss: Boss = null
 var _rng := RandomNumberGenerator.new()
 
 var _score: int = 0
@@ -115,6 +157,9 @@ var _choosing: bool = false
 var _pending_level_ups: int = 0
 var _active_choices: Array[Dictionary] = []
 var _game_over: bool = false
+var _boss_wave: int = 0
+var _focused: bool = true
+var _accumulator: float = 0.0
 
 
 func _ready() -> void:
@@ -133,6 +178,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if not _focused:
+		return
 	if _game_over:
 		if TwinStickInput.restart_pressed():
 			_start_run()
@@ -142,19 +189,51 @@ func _process(delta: float) -> void:
 		_refresh_hud()
 		return
 
+	_accumulator = minf(_accumulator + delta, fixed_step * float(max_steps_per_frame))
+	var steps := 0
+	while _accumulator >= fixed_step and steps < max_steps_per_frame:
+		_simulate(fixed_step)
+		_accumulator -= fixed_step
+		steps += 1
+	_refresh_hud()
+
+
+## Advances the whole world by exactly one [member fixed_step].
+func _simulate(delta: float) -> void:
 	_stasis_time = maxf(0.0, _stasis_time - delta)
+	var enemy_clock := delta * (stasis_factor if _stasis_time > 0.0 else 1.0)
 	_camera_rig.follow(_player.global_position, _player.surface_dir, delta)
 	_player.step(delta)
 	_sync_satellites()
-	_step_enemies(delta * (stasis_factor if _stasis_time > 0.0 else 1.0))
+	_step_enemies(enemy_clock)
+	_step_boss(enemy_clock)
 	_step_satellites(delta)
 	_step_bullets(delta)
-	_step_pickups()
+	_step_pickups(delta)
 	_resolve_bullet_hits()
+	_resolve_enemy_shots()
 	_resolve_enemy_contact()
 	_prune_entities()
 	_update_spawning(delta)
-	_refresh_hud()
+
+
+## Pausing when the window loses focus keeps a browser tab switch or a phone call
+## from costing a run. Rigid bodies and tweened effects all follow the tree pause,
+## but the sim is frozen by simply not stepping it.
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			if not _focused:
+				return
+			_focused = false
+			if is_instance_valid(_hud) and not _game_over and not _choosing:
+				_hud.show_message("PAUSED", -1.0)
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN:
+			if _focused:
+				return
+			_focused = true
+			if is_instance_valid(_hud) and not _game_over and not _choosing:
+				_hud.clear_message()
 
 
 func _refresh_hud() -> void:
@@ -173,6 +252,10 @@ func _refresh_hud() -> void:
 		_player.tree_level(Upgrades.Branch.ORBIT),
 		_player.tree_level(Upgrades.Branch.LUCK)
 	)
+	if _boss_alive():
+		_hud.update_boss("BOSS", _boss.health, _boss.max_health)
+	else:
+		_hud.hide_boss()
 
 
 # --- run lifecycle -----------------------------------------------------------
@@ -194,6 +277,15 @@ func _start_run() -> void:
 		if is_instance_valid(satellite):
 			satellite.queue_free()
 	_satellites.clear()
+	for shot in _enemy_bullets:
+		if is_instance_valid(shot):
+			shot.queue_free()
+	_enemy_bullets.clear()
+	if _boss != null and is_instance_valid(_boss):
+		_boss.queue_free()
+	_boss = null
+	_boss_wave = 0
+	_accumulator = 0.0
 
 	_score = 0
 	_wave = 1
@@ -207,6 +299,7 @@ func _start_run() -> void:
 	_pending_level_ups = 0
 	_active_choices.clear()
 	_hud.hide_upgrade_choices()
+	_hud.hide_boss()
 
 	_player.reset(Vector3.UP, planet_radius)
 	_camera_rig.snap_to(_player.global_position, _player.surface_dir)
@@ -231,15 +324,91 @@ func _configure_world() -> void:
 # --- per-frame actor updates -------------------------------------------------
 
 func _step_enemies(delta: float) -> void:
+	_apply_separation()
+	for enemy in _enemies:
+		if not is_instance_valid(enemy) or enemy.is_dying():
+			continue
+		enemy.step(delta, _player.surface_dir, enemy.separation)
+		if enemy.wants_to_fire():
+			var aim := SphereMath.project_tangent(_player.surface_dir - enemy.surface_dir, enemy.surface_dir)
+			if aim.length_squared() > 0.000001:
+				enemy.consume_shot()
+				_fire_enemy_shot(enemy.surface_dir, aim.normalized())
+
+
+## Cheap O(n^2) separation steering: every pair closer than [member
+## separation_radius] pushes apart, so a pack spreads into a ring instead of
+## collapsing into one point on the planet. 42 enemies is under a thousand pairs
+## per step, which is nothing.
+func _apply_separation() -> void:
 	for enemy in _enemies:
 		if is_instance_valid(enemy):
-			enemy.step(delta, _player.surface_dir)
+			enemy.separation = Vector3.ZERO
+	var limit := maxf(separation_radius, 0.001)
+	for i in range(_enemies.size()):
+		var a := _enemies[i]
+		if not is_instance_valid(a) or a.is_dying():
+			continue
+		for j in range(i + 1, _enemies.size()):
+			var b := _enemies[j]
+			if not is_instance_valid(b) or b.is_dying():
+				continue
+			var gap := a.surface_dir.angle_to(b.surface_dir) * planet_radius
+			if gap > limit:
+				continue
+			if gap < 0.0001:
+				a.separation += SphereMath.tangent_hint(a.surface_dir) * 0.5
+				b.separation -= SphereMath.tangent_hint(b.surface_dir) * 0.5
+				continue
+			var push := (limit - gap) / limit
+			a.separation += SphereMath.project_tangent(a.surface_dir - b.surface_dir, a.surface_dir).normalized() * push
+			b.separation -= SphereMath.project_tangent(a.surface_dir - b.surface_dir, b.surface_dir).normalized() * push
+
+
+func _step_boss(delta: float) -> void:
+	if not _boss_alive():
+		return
+	_boss.step(delta, _player.surface_dir)
+	for heading in _boss.take_shots():
+		_fire_enemy_shot(_boss.surface_dir, heading)
 
 
 func _step_bullets(delta: float) -> void:
 	for bullet in _bullets:
 		if is_instance_valid(bullet):
 			bullet.step(delta)
+	for bullet in _enemy_bullets:
+		if is_instance_valid(bullet):
+			bullet.step(delta)
+
+
+func _fire_enemy_shot(at_dir: Vector3, heading: Vector3) -> void:
+	var spawn_dir := SphereMath.advance_dir(at_dir, heading, 1.0 / maxf(planet_radius, 1.0))
+	var bullet := BULLET_SCENE.instantiate() as Bullet
+	_entities.add_child(bullet)
+	bullet.set_hostile(true)
+	bullet.speed = enemy_bullet_speed
+	bullet.lifetime = enemy_bullet_lifetime
+	bullet.setup(spawn_dir, heading, planet_radius)
+	_enemy_bullets.append(bullet)
+
+
+## Enemy shots against the player, tested along the arc they swept this step.
+func _resolve_enemy_shots() -> void:
+	if _player.is_dead:
+		return
+	for bullet in _enemy_bullets:
+		if not is_instance_valid(bullet) or not bullet.alive:
+			continue
+		var gap := SphereMath.segment_distance(
+			_player.surface_dir, bullet.previous_dir, bullet.surface_dir
+		) * planet_radius
+		if gap > enemy_bullet_hit_distance:
+			continue
+		bullet.alive = false
+		_player.take_damage(1)
+		if _player.is_dead:
+			return
 
 
 func _resolve_bullet_hits() -> void:
@@ -251,7 +420,12 @@ func _resolve_bullet_hits() -> void:
 				continue
 			if bullet.last_hit_id == enemy.get_instance_id():
 				continue
-			if _arc_distance(bullet.surface_dir, enemy.surface_dir) > bullet_hit_distance:
+			# Test the whole arc the shot swept, not just where it stopped: a fast
+			# shot cannot slip past an enemy that was between the two points.
+			var gap := SphereMath.segment_distance(
+				enemy.surface_dir, bullet.previous_dir, bullet.surface_dir
+			) * planet_radius
+			if gap > bullet_hit_distance:
 				continue
 			bullet.last_hit_id = enemy.get_instance_id()
 			if enemy.take_hit(1):
@@ -261,6 +435,21 @@ func _resolve_bullet_hits() -> void:
 			else:
 				bullet.alive = false
 				break
+		if not bullet.alive:
+			continue
+		if not _boss_alive():
+			continue
+		var boss_gap := SphereMath.segment_distance(
+			_boss.surface_dir, bullet.previous_dir, bullet.surface_dir
+		) * planet_radius
+		if boss_gap > bullet_hit_distance + boss_hit_padding:
+			continue
+		if _boss.take_hit(1):
+			_on_boss_killed()
+		if bullet.pierce > 0:
+			bullet.pierce -= 1
+		else:
+			bullet.alive = false
 
 
 func _resolve_enemy_contact() -> void:
@@ -274,6 +463,8 @@ func _resolve_enemy_contact() -> void:
 			enemy.knock_back(_player.surface_dir, knock_back_distance)
 			if _player.is_dead:
 				return
+	if _boss_alive() and _arc_distance(_boss.surface_dir, _player.surface_dir) <= contact_distance + boss_contact_padding:
+		_player.take_damage(_boss.contact_damage)
 
 
 func _prune_entities() -> void:
@@ -284,15 +475,30 @@ func _prune_entities() -> void:
 				bullet.queue_free()
 			_bullets.remove_at(i)
 
+	for i in range(_enemy_bullets.size() - 1, -1, -1):
+		var shot := _enemy_bullets[i]
+		if not is_instance_valid(shot) or not shot.alive or shot.is_queued_for_deletion():
+			if is_instance_valid(shot):
+				shot.queue_free()
+			_enemy_bullets.remove_at(i)
+
 	for i in range(_enemies.size() - 1, -1, -1):
 		var enemy := _enemies[i]
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
 			_enemies.remove_at(i)
 
+	if _boss != null and (not is_instance_valid(_boss) or _boss.is_queued_for_deletion()):
+		_boss = null
+
 
 # --- spawning & difficulty ---------------------------------------------------
 
 func _update_spawning(delta: float) -> void:
+	# A boss holds the wave open until it is dead, and only ever spawns once per
+	# boss wave (see _boss_wave).
+	if not _boss_alive() and _wave % boss_every_waves == 0 and _boss_wave < _wave:
+		_spawn_boss()
+
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		if _enemies.size() < max_enemies:
@@ -308,14 +514,95 @@ func _update_spawning(delta: float) -> void:
 
 
 func _spawn_enemy() -> void:
-	var bearing := SphereMath.random_bearing(_rng, _player.surface_dir)
-	var arc := _rng.randf_range(spawn_arc_min, spawn_arc_max)
-	var spawn_dir := SphereMath.advance_dir(_player.surface_dir, bearing, arc / maxf(planet_radius, 1.0))
+	var kind := _roll_enemy_kind()
+	# Swarms arrive as a little pack; everything else walks in on its own.
+	var count := 3 if kind == Enemy.Kind.SWARM else 1
+	for i in range(count):
+		var bearing := SphereMath.random_bearing(_rng, _player.surface_dir)
+		var arc := _rng.randf_range(spawn_arc_min, spawn_arc_max)
+		var spawn_dir := SphereMath.advance_dir(
+			_player.surface_dir, bearing, arc / maxf(planet_radius, 1.0)
+		)
+		_spawn_enemy_of_kind(kind, spawn_dir)
+
+
+## Instantiates one enemy of [param kind] at [param spawn_dir] and applies the
+## wave's tier. Split out so the self-test can place exact archetypes.
+func _spawn_enemy_of_kind(kind: Enemy.Kind, spawn_dir: Vector3) -> Enemy:
 	var enemy := ENEMY_SCENE.instantiate() as Enemy
 	_entities.add_child(enemy)
+	enemy.apply_kind(kind)
 	enemy.setup(spawn_dir, planet_radius, _enemy_speed_multiplier())
 	enemy.set_tier(_enemy_health_bonus(), _roll_elite())
 	_enemies.append(enemy)
+	return enemy
+
+
+## Which archetypes are in the mix yet. New kinds join the pool as the waves go,
+## so wave 1 stays a simple grunt fight and wave 6 is a proper mixed bag.
+func _enemy_kind_weights() -> Array[float]:
+	var weights: Array[float] = [8.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	if _wave >= 2:
+		weights[Enemy.Kind.SWARM] = 4.0
+	if _wave >= 3:
+		weights[Enemy.Kind.CHARGER] = 2.5
+	if _wave >= 4:
+		weights[Enemy.Kind.SNIPER] = 2.0
+	if _wave >= 5:
+		weights[Enemy.Kind.TANK] = 1.8
+		weights[Enemy.Kind.ORBITER] = 1.8
+	return weights
+
+
+func _roll_enemy_kind() -> Enemy.Kind:
+	var weights := _enemy_kind_weights()
+	var total := 0.0
+	for weight in weights:
+		total += weight
+	var roll := _rng.randf() * total
+	for i in range(weights.size()):
+		roll -= weights[i]
+		if roll <= 0.0:
+			return i
+	return Enemy.Kind.GRUNT
+
+
+# --- bosses ------------------------------------------------------------------
+
+func _boss_alive() -> bool:
+	return _boss != null and is_instance_valid(_boss) and not _boss.is_dying()
+
+
+func _spawn_boss() -> void:
+	var bearing := SphereMath.random_bearing(_rng, _player.surface_dir)
+	var spawn_dir := SphereMath.advance_dir(
+		_player.surface_dir, bearing, spawn_arc_max / maxf(planet_radius, 1.0)
+	)
+	var boss := BOSS_SCENE.instantiate() as Boss
+	_entities.add_child(boss)
+	var grade := maxi(floori(float(_wave) / float(boss_every_waves)), 1) - 1
+	boss.setup(spawn_dir, planet_radius, boss_base_health + boss_health_per_boss * grade)
+	_boss = boss
+	_boss_wave = _wave
+	_hud.show_message("BOSS INCOMING", 1.8)
+
+
+## Boss killed: big score, a ring of experience, and the wave is free to roll on.
+func _on_boss_killed() -> void:
+	if _boss == null:
+		return
+	var at := _boss.surface_dir
+	_score += boss_score * _wave
+	var drops := maxi(boss_experience, 1)
+	var bearing := SphereMath.tangent_hint(at)
+	for i in range(drops):
+		var offset := bearing.rotated(at, float(i) * TAU / float(drops))
+		var orb_dir := SphereMath.advance_dir(at, offset, 0.7 / maxf(planet_radius, 1.0))
+		_drop_experience(orb_dir, experience_per_kill * 2)
+	_boss = null
+	_hud.hide_boss()
+	_hud.show_message("BOSS DOWN", 1.8)
+	_check_wave()
 
 
 ## Enemies get faster every wave (see [member enemy_speed_growth]).
@@ -382,7 +669,7 @@ func _roll_pickup_kind() -> Pickup.Kind:
 
 
 ## Collects everything the player is standing on and drops expired pickups.
-func _step_pickups() -> void:
+func _step_pickups(delta: float = 1.0 / 60.0) -> void:
 	for i in range(_pickups.size() - 1, -1, -1):
 		var pickup := _pickups[i]
 		if not is_instance_valid(pickup) or pickup.is_expired():
@@ -390,7 +677,7 @@ func _step_pickups() -> void:
 			continue
 		if _player.is_dead or _game_over:
 			continue
-		_drift_towards_player(pickup)
+		_drift_towards_player(pickup, delta)
 		if _arc_distance(pickup.surface_dir, _player.surface_dir) > pickup_collect_distance:
 			continue
 		var kind := pickup.kind
@@ -403,7 +690,7 @@ func _step_pickups() -> void:
 
 ## The MAGNETIZE perk: experience orbs inside the magnet radius crawl towards
 ## the player, so a LUCK build hoovers up the planet without extra effort.
-func _drift_towards_player(pickup: Pickup) -> void:
+func _drift_towards_player(pickup: Pickup, delta: float) -> void:
 	if not _player.magnetize or pickup.kind != Pickup.Kind.EXPERIENCE:
 		return
 	var distance := _arc_distance(pickup.surface_dir, _player.surface_dir)
@@ -413,7 +700,7 @@ func _drift_towards_player(pickup: Pickup) -> void:
 	if heading.length_squared() < 0.000001:
 		return
 	var travel := minf(
-		magnet_speed * get_process_delta_time() / maxf(planet_radius, 1.0),
+		magnet_speed * delta / maxf(planet_radius, 1.0),
 		distance / maxf(planet_radius, 1.0)
 	)
 	pickup.surface_dir = SphereMath.advance_dir(pickup.surface_dir, heading.normalized(), travel)
@@ -603,6 +890,9 @@ func _on_upgrade_chosen(index: int) -> void:
 
 
 func _check_wave() -> void:
+	# The wave cannot advance while a boss is still standing.
+	if _boss_alive():
+		return
 	if _kills < kills_per_wave * _wave:
 		return
 	_wave += 1

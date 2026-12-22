@@ -8,6 +8,10 @@ extends Node3D
 ## State is a pair of unit vectors - [member surface_dir] (where on the planet it
 ## is) and [member heading] (which way it is flying) - which makes collisions a
 ## cheap angular-distance test in [Game].
+##
+## [member previous_dir] remembers last frame's position so [Game] can test the
+## whole arc the shot swept, not just the point it ended on: a fast shot cannot
+## slip past an enemy that was between the two.
 
 @export var speed: float = 46.0
 @export var lifetime: float = 1.3
@@ -15,6 +19,8 @@ extends Node3D
 @export var ride_height: float = 0.85
 
 var surface_dir: Vector3 = Vector3.UP
+## Where the shot was before its last [method step] (see [method swept_dir]).
+var previous_dir: Vector3 = Vector3.UP
 var heading: Vector3 = Vector3.FORWARD
 var radius: float = 30.0
 var alive: bool = true
@@ -23,6 +29,8 @@ var pierce: int = 0
 ## Instance id of the last enemy it went through, so a pierced shot cannot hit
 ## the same enemy twice on consecutive frames.
 var last_hit_id: int = 0
+## True for the shots enemies and bosses fire at the player.
+var hostile: bool = false
 
 var _age: float = 0.0
 
@@ -31,11 +39,13 @@ var _age: float = 0.0
 func setup(spawn_dir: Vector3, direction: Vector3, planet_radius: float) -> void:
 	radius = planet_radius
 	surface_dir = spawn_dir.normalized()
+	previous_dir = surface_dir
 	var tangent := SphereMath.project_tangent(direction, surface_dir)
 	heading = tangent.normalized() if tangent.length_squared() > 0.000001 else SphereMath.tangent_hint(surface_dir)
 	_age = 0.0
 	alive = true
 	last_hit_id = 0
+	previous_dir = surface_dir
 	_apply_transform()
 
 
@@ -48,10 +58,27 @@ func step(delta: float) -> void:
 		alive = false
 		return
 	var angle := speed * delta / maxf(radius, 1.0)
+	previous_dir = surface_dir
 	var next_dir := SphereMath.advance_dir(surface_dir, heading, angle)
 	heading = SphereMath.transport_heading(surface_dir, heading, angle)
 	surface_dir = next_dir
 	_apply_transform()
+
+
+## Makes this a red shot aimed at the player instead of a cyan shot aimed at the
+## enemies. Called before [method setup].
+func set_hostile(is_hostile: bool) -> void:
+	hostile = is_hostile
+	if not is_hostile:
+		return
+	var shot := get_node_or_null("Shot") as MeshInstance3D
+	if shot == null:
+		return
+	var material := shot.material_override as StandardMaterial3D
+	if material == null:
+		return
+	material.albedo_color = Color(1.0, 0.62, 0.6, 1.0)
+	material.emission = Color(1.0, 0.24, 0.3, 1.0)
 
 
 func _apply_transform() -> void:

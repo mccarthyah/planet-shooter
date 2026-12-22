@@ -18,6 +18,7 @@ const ACCENT: Color = Color(0.45, 0.95, 0.98)
 const SOFT: Color = Color(0.72, 0.82, 0.92)
 const HEALTH_BAR_SIZE: Vector2 = Vector2(220.0, 14.0)
 const XP_BAR_SIZE: Vector2 = Vector2(200.0, 8.0)
+const BOSS_BAR_SIZE: Vector2 = Vector2(420.0, 14.0)
 const CARD_SIZE: Vector2 = Vector2(320.0, 232.0)
 const CARD_GAP: float = 34.0
 
@@ -33,6 +34,9 @@ var _level_label: Label
 var _xp_back: ColorRect
 var _xp_fill: ColorRect
 var _trees_label: Label
+var _boss_label: Label
+var _boss_back: ColorRect
+var _boss_fill: ColorRect
 var _message_label: Label
 var _hint_label: Label
 var _message_timer: float = 0.0
@@ -112,6 +116,25 @@ func _ready() -> void:
 	_place(_trees_label, 28.0, 178.0, 640.0, 202.0)
 	root.add_child(_trees_label)
 
+	# Boss bar: hidden until a boss is actually on the planet.
+	_boss_label = _make_label(20, Color(1.0, 0.62, 0.66))
+	_place(_boss_label, 430.0, 16.0, 850.0, 44.0)
+	_boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(_boss_label)
+
+	_boss_back = ColorRect.new()
+	_boss_back.color = Color(0.05, 0.02, 0.05, 0.8)
+	_boss_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_boss_back, 430.0, 46.0, 850.0, 60.0)
+	root.add_child(_boss_back)
+
+	_boss_fill = ColorRect.new()
+	_boss_fill.color = Color(1.0, 0.3, 0.42)
+	_boss_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_boss_fill, 430.0, 46.0, 430.0 + BOSS_BAR_SIZE.x, 60.0)
+	root.add_child(_boss_fill)
+	hide_boss()
+
 	_build_choice_screen(root)
 
 	_hint_label = _make_label(16, SOFT)
@@ -179,6 +202,26 @@ func update_progress(level: int, experience: int, needed: int) -> void:
 		return
 	var ratio := clampf(float(experience) / float(maxi(needed, 1)), 0.0, 1.0)
 	_xp_fill.offset_right = 112.0 + XP_BAR_SIZE.x * ratio
+
+
+## Boss health bar, parked across the top of the screen while a boss is alive.
+func update_boss(title: String, health: int, max_health: int) -> void:
+	if _boss_label == null or _boss_fill == null:
+		return
+	_boss_label.text = title
+	_boss_label.visible = true
+	_boss_back.visible = true
+	_boss_fill.visible = true
+	var ratio := clampf(float(health) / float(maxi(max_health, 1)), 0.0, 1.0)
+	_boss_fill.offset_right = 430.0 + BOSS_BAR_SIZE.x * ratio
+
+
+func hide_boss() -> void:
+	if _boss_label == null:
+		return
+	_boss_label.visible = false
+	_boss_back.visible = false
+	_boss_fill.visible = false
 
 
 ## Levels bought in each upgrade tree.

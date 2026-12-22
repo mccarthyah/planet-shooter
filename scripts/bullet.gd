@@ -31,6 +31,17 @@ var pierce: int = 0
 var last_hit_id: int = 0
 ## True for the shots enemies and bosses fire at the player.
 var hostile: bool = false
+## Hearts of damage a hit does (enemy shots always do one).
+var damage: int = 1
+## Blast radius in world units; 0 means the shot only hurts what it touches.
+var splash: float = 0.0
+## How high the shot lobs above its ride height at the top of its flight, so a
+## mortar shell visibly arcs instead of skimming the ground.
+var lob: float = 0.0
+## Terrain rules: a railgun goes through rock outcrops, a mortar shell ignores the
+## relief entirely and sails over the mountains.
+var ignores_rocks: bool = false
+var ignores_cliffs: bool = false
 
 var _age: float = 0.0
 
@@ -79,6 +90,21 @@ func ground_height() -> float:
 
 ## Makes this a red shot aimed at the player instead of a cyan shot aimed at the
 ## enemies. Called before [method setup].
+## Tints the shot for the weapon that fired it, so the arsenal reads at a glance:
+## cyan pulse, violet railgun, amber mortar.
+func set_shot_color(tint: Color) -> void:
+	var shot := get_node_or_null("Shot") as MeshInstance3D
+	if shot == null:
+		return
+	var material := shot.material_override as StandardMaterial3D
+	if material == null:
+		return
+	material.albedo_color = tint.lerp(Color.WHITE, 0.45)
+	material.emission = tint
+
+
+## Makes this a red shot aimed at the player instead of a cyan shot aimed at the
+## enemies. Called before [method setup].
 func set_hostile(is_hostile: bool) -> void:
 	hostile = is_hostile
 	if not is_hostile:
@@ -94,5 +120,9 @@ func set_hostile(is_hostile: bool) -> void:
 
 
 func _apply_transform() -> void:
-	var world_position := surface_dir * (radius + ground_height() + ride_height)
+	var lift := ride_height
+	if lob > 0.0 and lifetime > 0.0:
+		# A shallow arc: highest at the middle of the flight, back down by the end.
+		lift += lob * sin(PI * clampf(_age / lifetime, 0.0, 1.0))
+	var world_position := surface_dir * (radius + ground_height() + lift)
 	global_transform = Transform3D(SphereMath.orient(surface_dir, heading), world_position)

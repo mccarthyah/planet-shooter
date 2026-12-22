@@ -146,6 +146,7 @@ const BOSS_SCENE: PackedScene = preload("res://scenes/boss.tscn")
 
 var _enemies: Array[Enemy] = []
 var _bullets: Array[Bullet] = []
+var _mines: Array[Mine] = []
 var _pickups: Array[Pickup] = []
 var _satellites: Array[Satellite] = []
 var _enemy_bullets: Array[Bullet] = []
@@ -179,6 +180,7 @@ func _ready() -> void:
 	_player.damaged.connect(_on_player_damaged)
 	_player.died.connect(_on_player_died)
 	_hud.upgrade_chosen.connect(_on_upgrade_chosen)
+	_hud.weapon_cycled.connect(_cycle_weapon)
 
 	_start_run()
 
@@ -201,6 +203,12 @@ func _process(delta: float) -> void:
 		_simulate(fixed_step)
 		_accumulator -= fixed_step
 		steps += 1
+		# A slow frame must not keep simulating once the run has frozen: a level-up
+		# card or a death on the first slice ends the rest of the frame's slices,
+		# and the leftover time is dropped rather than paid back later.
+		if _choosing or _game_over:
+			_accumulator = 0.0
+			break
 	_refresh_hud()
 
 
@@ -217,6 +225,7 @@ func _simulate(delta: float) -> void:
 	_step_boss(enemy_clock)
 	_step_satellites(delta)
 	_step_bullets(delta)
+	_step_mines(delta)
 	_step_pickups(delta)
 	_resolve_bullet_hits()
 	_resolve_enemy_shots()
@@ -253,6 +262,13 @@ func _refresh_hud() -> void:
 		_player.total_satellites()
 	)
 	_hud.update_progress(_player.level, _player.experience, _player.experience_to_next())
+	var weapon_index := _player.unlocked_weapons.find(_player.weapon)
+	_hud.update_weapon(
+		_player.weapon_title(),
+		Weapons.color(_player.weapon),
+		maxi(weapon_index, 0) + 1,
+		maxi(_player.unlocked_weapons.size(), 1)
+	)
 	_hud.update_trees(
 		_player.tree_level(Upgrades.Branch.GUNS),
 		_player.tree_level(Upgrades.Branch.ENGINE),
@@ -289,6 +305,10 @@ func _start_run() -> void:
 		if is_instance_valid(shot):
 			shot.queue_free()
 	_enemy_bullets.clear()
+	for mine in _mines:
+		if is_instance_valid(mine):
+			mine.queue_free()
+	_mines.clear()
 	if _boss != null and is_instance_valid(_boss):
 		_boss.queue_free()
 	_boss = null
@@ -402,10 +422,13 @@ func _step_bullets(delta: float) -> void:
 func _block_on_terrain(bullet: Bullet) -> void:
 	if not bullet.alive:
 		return
-	if _terrain.blocks_arc(bullet.previous_dir, bullet.surface_dir):
+	# The weapon decides what stops it - this is what makes the arsenal read
+	# against the terrain: a railgun goes through rock, a mortar shell flies over
+	# the mountains, the pulse cannon is stopped by both.
+	if not bullet.ignores_rocks and _terrain.blocks_arc(bullet.previous_dir, bullet.surface_dir):
 		bullet.alive = false
 		return
-	if _terrain.blocks_bullet_path(bullet.previous_dir, bullet.surface_dir):
+	if not bullet.ignores_cliffs and _terrain.blocks_bullet_path(bullet.previous_dir, bullet.surface_dir):
 		bullet.alive = false
 
 
@@ -469,7 +492,13 @@ func _resolve_bullet_hits() -> void:
 			if gap > bullet_hit_distance:
 				continue
 			bullet.last_hit_id = enemy.get_instance_id()
-			if enemy.take_hit(1):
+			if bullet.splash > 0.0:
+				# A mortar shell: everything around the impact takes it, and the
+				# shell is spent.
+				_hurt_in_radius(bullet.surface_dir, bullet.splash, bullet.damage)
+				bullet.alive = false
+				break
+			if enemy.take_hit(bullet.damage):
 				_register_kill(enemy)
 			if bullet.pierce > 0:
 				bullet.pierce -= 1
@@ -485,7 +514,11 @@ func _resolve_bullet_hits() -> void:
 		) * planet_radius
 		if boss_gap > bullet_hit_distance + boss_hit_padding:
 			continue
-		if _boss.take_hit(1):
+		if bullet.splash > 0.0:
+			_hurt_in_radius(bullet.surface_dir, bullet.splash, bullet.damage)
+			bullet.alive = false
+			continue
+		if _boss.take_hit(bullet.damage):
 			_on_boss_killed()
 		if bullet.pierce > 0:
 			bullet.pierce -= 1
@@ -707,6 +740,8 @@ func _roll_pickup_kind() -> Pickup.Kind:
 		return Pickup.Kind.SHIELD
 	if roll < 0.48:
 		return Pickup.Kind.RAPID_FIRE
+	if roll < 0.52 and _has_locked_weapon():
+		return Pickup.Kind.WEAPON
 	if roll < 0.60:
 		return Pickup.Kind.MAGNET
 	if roll < 0.72:
@@ -774,6 +809,8 @@ func _apply_pickup(kind: Pickup.Kind, amount: int = 1) -> void:
 		Pickup.Kind.SATELLITE:
 			_player.add_temporary_satellites(1, _player.satellite_pickup_seconds)
 			_hud.show_message(Pickup.label_for(kind), 1.0)
+		Pickup.Kind.WEAPON:
+			_claim_weapon()
 		Pickup.Kind.EXPERIENCE:
 			var bonus := _player.experience_bonus()
 			_queue_level_ups(_player.add_experience(amount + bonus))
@@ -784,6 +821,39 @@ func _apply_pickup(kind: Pickup.Kind, amount: int = 1) -> void:
 				var bounty := score_per_kill * _wave
 				_score += bounty
 				_hud.show_message("FULL HEALTH +%d" % bounty, 1.0)
+
+
+## True while the run has an unfound weapon left to hand out.
+func _has_locked_weapon() -> bool:
+	return _next_locked_weapon() >= 0
+
+
+## The next weapon the run has not found yet, or -1 when the arsenal is complete.
+func _next_locked_weapon() -> int:
+	for id in Weapons.all():
+		if not _player.unlocked_weapons.has(id):
+			return id
+	return -1
+
+
+## A weapon crate: hands over the next unfound weapon, or cycles when there is
+## nothing new left to find.
+func _claim_weapon() -> void:
+	var next := _next_locked_weapon()
+	if next >= 0 and _player.unlock_weapon(next):
+		_hud.show_message("NEW WEAPON: %s" % Weapons.title(next), 1.8)
+		return
+	_player.cycle_weapon()
+	_hud.show_message(Weapons.title(_player.weapon), 1.0)
+
+
+## The HUD's weapon chip (a tap, or Q/E) steps to the next weapon in the bag.
+func _cycle_weapon() -> void:
+	var before := _player.weapon
+	_player.cycle_weapon()
+	if _player.weapon == before:
+		return
+	_hud.show_message(Weapons.title(_player.weapon), 0.8)
 
 
 ## MAGNET: every experience orb on the planet comes to the player right now.
@@ -872,9 +942,14 @@ func _step_satellites(delta: float) -> void:
 		if heading == Vector3.ZERO:
 			continue
 		drone.consume_shot()
-		_spawn_bullet_at(heading, drone.surface_dir, _player.satellite_pierce)
+		_spawn_bullet_at(heading, drone.surface_dir, _player.satellite_pierce, Weapons.Id.PULSE)
 		if _player.satellite_twin:
-			_spawn_bullet_at(_rotate_around_surface(heading, spread_step), drone.surface_dir, _player.satellite_pierce)
+			_spawn_bullet_at(
+				_rotate_around_surface(heading, spread_step),
+				drone.surface_dir,
+				_player.satellite_pierce,
+				Weapons.Id.PULSE
+			)
 
 
 func _drop_experience(at_dir: Vector3, amount: int) -> void:
@@ -955,11 +1030,16 @@ func _check_wave() -> void:
 # --- signals -----------------------------------------------------------------
 
 func _on_player_fired(direction: Vector3) -> void:
+	var weapon := _player.weapon
+	if Weapons.drops_mines(weapon):
+		_drop_mine()
+		return
 	var extra := maxi(_player.spread_shots, 0)
-	if extra <= 0:
+	# SPREAD SHOT: a symmetric fan around the aim direction. The heavy weapons
+	# fire single shots, so the perk only widens the pulse cannon.
+	if extra <= 0 or weapon != Weapons.Id.PULSE:
 		_spawn_bullet(direction)
 		return
-	# SPREAD SHOT: a symmetric fan around the aim direction.
 	for i in range(extra + 1):
 		var offset := (float(i) - float(extra) * 0.5) * spread_step
 		_spawn_bullet(_rotate_around_surface(direction, offset))
@@ -969,16 +1049,98 @@ func _spawn_bullet(direction: Vector3) -> void:
 	_spawn_bullet_at(direction, _player.surface_dir, _player.pierce_rounds)
 
 
-func _spawn_bullet_at(direction: Vector3, from_dir: Vector3, pierce: int) -> void:
+## [param weapon] defaults to whatever the ship is carrying; the drones pass the
+## pulse cannon explicitly, because a drone is not an arsenal.
+func _spawn_bullet_at(direction: Vector3, from_dir: Vector3, pierce: int, weapon: int = -1) -> void:
 	# The muzzle sits slightly in front of whatever fired, which on a sphere is
 	# just a small extra step along the surface.
+	var shot_weapon := _player.weapon if weapon < 0 else weapon
 	var spawn_dir := SphereMath.advance_dir(from_dir, direction, 0.9 / maxf(planet_radius, 1.0))
 	var bullet := BULLET_SCENE.instantiate() as Bullet
 	_entities.add_child(bullet)
 	bullet.terrain = _terrain
 	bullet.setup(spawn_dir, direction, planet_radius)
-	bullet.pierce = pierce
+	bullet.speed = Weapons.speed_of(shot_weapon)
+	bullet.lifetime = Weapons.lifetime_of(shot_weapon)
+	bullet.damage = Weapons.damage_of(shot_weapon)
+	bullet.splash = Weapons.splash_of(shot_weapon)
+	bullet.lob = Weapons.lob_of(shot_weapon)
+	bullet.ignores_rocks = Weapons.ignores_rocks(shot_weapon)
+	bullet.ignores_cliffs = Weapons.ignores_cliffs(shot_weapon)
+	bullet.pierce = pierce + Weapons.pierce_of(shot_weapon)
+	bullet.set_shot_color(Weapons.color(shot_weapon))
 	_bullets.append(bullet)
+
+
+## MINES: leaves a trap on the surface behind the ship rather than firing a shot.
+func _drop_mine() -> void:
+	var mine := Mine.new()
+	_entities.add_child(mine)
+	mine.terrain = _terrain
+	mine.damage = Weapons.damage_of(Weapons.Id.MINES)
+	mine.trigger_radius = Weapons.MINE_TRIGGER_RADIUS
+	mine.blast_radius = Weapons.MINE_BLAST_RADIUS
+	mine.lifetime = Weapons.MINE_LIFETIME
+	mine.setup(_player.surface_dir, planet_radius)
+	_mines.append(mine)
+	while _mines.size() > Weapons.MINE_LIMIT:
+		var oldest: Mine = _mines.pop_front()
+		if is_instance_valid(oldest):
+			oldest.alive = false
+
+
+## Steps the mines and sets off any that a victim has walked up to.
+func _step_mines(delta: float) -> void:
+	for i in range(_mines.size() - 1, -1, -1):
+		var mine := _mines[i]
+		if not is_instance_valid(mine):
+			_mines.remove_at(i)
+			continue
+		mine.step(delta)
+		if not mine.armed:
+			continue
+		if _mine_has_victim(mine):
+			_detonate_mine(mine)
+			_mines.remove_at(i)
+			continue
+		if not mine.alive:
+			mine.queue_free()
+			_mines.remove_at(i)
+
+
+func _mine_has_victim(mine: Mine) -> bool:
+	for enemy in _enemies:
+		if is_instance_valid(enemy) and not enemy.is_dying():
+			if _arc_distance(enemy.surface_dir, mine.surface_dir) <= mine.trigger_radius:
+				return true
+	if _boss_alive() and _arc_distance(_boss.surface_dir, mine.surface_dir) <= mine.trigger_radius:
+		return true
+	return false
+
+
+func _detonate_mine(mine: Mine) -> void:
+	_hurt_in_radius(mine.surface_dir, mine.blast_radius, mine.damage)
+	mine.alive = false
+	mine.queue_free()
+
+
+## Hurts everything within [param radius] world units of [param at_dir]. This is the
+## splash both the mortar shells and the mines use.
+func _hurt_in_radius(at_dir: Vector3, radius: float, damage: int) -> int:
+	var hits := 0
+	for enemy in _enemies:
+		if not is_instance_valid(enemy) or enemy.is_dying():
+			continue
+		if _arc_distance(enemy.surface_dir, at_dir) > radius:
+			continue
+		hits += 1
+		if enemy.take_hit(damage):
+			_register_kill(enemy)
+	if _boss_alive() and _arc_distance(_boss.surface_dir, at_dir) <= radius + boss_hit_padding:
+		hits += 1
+		if _boss.take_hit(damage):
+			_on_boss_killed()
+	return hits
 
 
 func _rotate_around_surface(direction: Vector3, angle: float) -> Vector3:

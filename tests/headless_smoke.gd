@@ -669,6 +669,7 @@ func _terrain_checks() -> void:
 	_check("the landing circle is kept clear", not terrain.overlaps(Vector3.UP, terrain.spawn_clearance))
 	_relief_checks(terrain)
 	_hull_checks(terrain)
+	_arsenal_checks(terrain)
 	_check("the player starts outside every rock", not terrain.overlaps(Vector3.UP, _player.body_radius))
 
 	if rocks.is_empty():
@@ -944,6 +945,157 @@ func _belly_clearance(terrain: Terrain, dir: Vector3, footprint: float, rings: i
 	return worst
 
 
+## The arsenal: every weapon has to be a different answer to the terrain, and the
+## ship has to be able to find, hold and swap them.
+func _arsenal_checks(terrain: Terrain) -> void:
+	var ids := Weapons.all()
+	_check("the arsenal has four weapons", ids.size() == 4)
+	var all_valid := true
+	var titles := {}
+	for id in ids:
+		if not Weapons.is_valid(id):
+			all_valid = false
+		titles[Weapons.title(id)] = true
+	_check("every weapon is real and named", all_valid and titles.size() == ids.size())
+
+	# The terrain rules are the design, so they have to actually differ.
+	_check("the pulse cannon is stopped by rocks", not Weapons.ignores_rocks(Weapons.Id.PULSE))
+	_check("the railgun goes through rock", Weapons.ignores_rocks(Weapons.Id.RAILGUN))
+	_check("the railgun is still stopped by a mountain", not Weapons.ignores_cliffs(Weapons.Id.RAILGUN))
+	_check("the mortar ignores the relief entirely", Weapons.ignores_cliffs(Weapons.Id.MORTAR))
+	_check("the mortar arcs its shells", Weapons.lob_of(Weapons.Id.MORTAR) > 0.5)
+	_check("the mortar shells splash", Weapons.splash_of(Weapons.Id.MORTAR) > 1.0)
+	_check(
+		"the heavy weapons fire slower than the pulse",
+		Weapons.rate_scale(Weapons.Id.RAILGUN) > Weapons.rate_scale(Weapons.Id.PULSE)
+		and Weapons.rate_scale(Weapons.Id.MORTAR) > Weapons.rate_scale(Weapons.Id.PULSE)
+	)
+
+	# --- unlocking and swapping ---------------------------------------------
+	_player.reset(Vector3.UP, _game.planet_radius)
+	_check("the ship starts with one weapon", _player.unlocked_weapons.size() == 1)
+	_check("cycling with one weapon changes nothing", _player.cycle_weapon() == Weapons.Id.PULSE)
+	_check("a locked weapon cannot be equipped", not _player.equip_weapon(Weapons.Id.RAILGUN))
+	_check("a weapon crate unlocks the next weapon", _player.unlock_weapon(Weapons.Id.RAILGUN))
+	_check("the new weapon goes into the hand", _player.weapon == Weapons.Id.RAILGUN)
+	_check("unlocking twice does nothing", not _player.unlock_weapon(Weapons.Id.RAILGUN))
+	_check("cycling steps to the next weapon", _player.cycle_weapon() == Weapons.Id.PULSE)
+	_check("cycling wraps back round", _player.cycle_weapon() == Weapons.Id.RAILGUN)
+	_check("the fire interval follows the weapon", _player.shot_interval() > 0.0)
+
+	# The HUD chip reports it, and a tap on the chip swaps it.
+	_game.call("_refresh_hud")
+	_check("the HUD offers the chip swap", _game.get("_hud").has_signal("weapon_cycled"))
+	_check(
+		"the weapon chip sits on screen",
+		Rect2(Vector2.ZERO, Vector2(1280.0, 720.0)).encloses(Hud.WEAPON_CHIP_RECT)
+	)
+	var before_tap := _player.weapon
+	_game.get("_hud").emit_signal("weapon_cycled")
+	_check("tapping the weapon chip swaps weapons", _player.weapon != before_tap)
+
+	# --- what each weapon actually fires ------------------------------------
+	_player.unlock_weapon(Weapons.Id.MORTAR)
+	_player.unlock_weapon(Weapons.Id.RAILGUN)
+	_clear_bullets()
+	_game.call("_on_player_fired", SphereMath.tangent_hint(_player.surface_dir))
+	var rail: Bullet = null
+	for bullet in _game_bullets():
+		if bullet is Bullet:
+			rail = bullet
+	_check("the railgun fires a piercing shot", rail != null and rail.pierce >= 3)
+	if rail != null:
+		_check("the railgun shot passes through rock", rail.ignores_rocks)
+		_check("the railgun hits harder than one heart", rail.damage >= 2)
+
+	_game_bullets().clear()
+	_player.equip_weapon(Weapons.Id.MORTAR)
+	_game.call("_on_player_fired", SphereMath.tangent_hint(_player.surface_dir))
+	var shell: Bullet = null
+	for bullet in _game_bullets():
+		if bullet is Bullet:
+			shell = bullet
+	_check("the mortar fires a shell", shell != null)
+	if shell != null:
+		_check("the shell flies over the relief", shell.ignores_cliffs)
+		_check("the shell explodes on contact", shell.splash > 1.0)
+
+	# A shell that lands among enemies hurts all of them, not just one.
+	_clear_enemies()
+	var centre := SphereMath.advance_dir(Vector3.UP, SphereMath.tangent_hint(Vector3.UP), 3.0 / _game.planet_radius)
+	var bearing := SphereMath.tangent_hint(centre)
+	var first := _spawn_test_enemy(Enemy.Kind.TANK, centre)
+	first.set_tier(80, false)
+	var second := _spawn_test_enemy(
+		Enemy.Kind.TANK, SphereMath.advance_dir(centre, bearing, 0.8 / _game.planet_radius)
+	)
+	second.set_tier(80, false)
+	_game.call("_hurt_in_radius", centre, Weapons.splash_of(Weapons.Id.MORTAR), 2)
+	_check("a shell damages the whole pack", first.health < first.max_health and second.health < second.max_health)
+	_clear_enemies()
+
+	# --- mines --------------------------------------------------------------
+	_player.unlock_weapon(Weapons.Id.MINES)
+	_game_bullets().clear()
+	_game_mines().clear()
+	_game.call("_on_player_fired", SphereMath.tangent_hint(_player.surface_dir))
+	var mines := _game_mines()
+	_check("the mines weapon drops a mine instead of a shot", mines.size() == 1 and _game_bullets().is_empty())
+	var mine: Mine = null
+	if not mines.is_empty():
+		mine = mines[0]
+	_check("a fresh mine is not armed yet", mine != null and not mine.armed)
+	if mine != null:
+		# Arm it, then walk a victim onto it.
+		mine.step(Weapons.MINE_ARM_TIME + 0.01)
+		_check("a mine arms after a moment", mine.armed)
+		var target := _spawn_test_enemy(Enemy.Kind.TANK, mine.surface_dir)
+		target.set_tier(80, false)
+		_game.call("_step_mines", 0.016)
+		_check("a mine goes off under a victim", _game_mines().is_empty() and target.health < target.max_health)
+		_clear_enemies()
+
+	# --- terrain collision, per weapon --------------------------------------
+	var rocks := terrain.rocks()
+	if not rocks.is_empty():
+		var rock: Terrain.Rock = rocks[0]
+		var across := SphereMath.tangent_hint(rock.dir)
+		var outside := (rock.radius + 0.6) / _game.planet_radius
+		var low := SphereMath.advance_dir(rock.dir, across, -outside)
+		var high := SphereMath.advance_dir(rock.dir, across, outside)
+		_check("the rock really is across the test arc", terrain.blocks_arc(low, high))
+		var pulse_shot := BULLET_SCENE.instantiate() as Bullet
+		_game.get_node("Entities").add_child(pulse_shot)
+		pulse_shot.terrain = terrain
+		pulse_shot.setup(low, across, _game.planet_radius)
+		pulse_shot.previous_dir = low
+		pulse_shot.surface_dir = high
+		_game.call("_block_on_terrain", pulse_shot)
+		_check("the pulse cannon is stopped by a rock", not pulse_shot.alive)
+
+		var rail_shot := BULLET_SCENE.instantiate() as Bullet
+		_game.get_node("Entities").add_child(rail_shot)
+		rail_shot.terrain = terrain
+		rail_shot.setup(low, across, _game.planet_radius)
+		rail_shot.previous_dir = low
+		rail_shot.surface_dir = high
+		rail_shot.ignores_rocks = true
+		_game.call("_block_on_terrain", rail_shot)
+		# Only meaningful where the path is a rock and not also a cliff: the railgun
+		# pierces rocks, not mountains.
+		if not terrain.blocks_bullet_path(low, high):
+			_check("the railgun sails through the same rock", rail_shot.alive)
+		rail_shot.queue_free()
+		pulse_shot.queue_free()
+
+	# --- reset puts the arsenal back ---------------------------------------
+	_player.reset(Vector3.UP, _game.planet_radius)
+	_check(
+		"a restart puts the pulse cannon back in hand",
+		_player.weapon == Weapons.Id.PULSE and _player.unlocked_weapons.size() == 1
+	)
+
+
 ## Deterministic points on the sphere (Fibonacci lattice) for sampling the relief.
 func _sample_dir(index: int, count: int) -> Vector3:
 	var y := 1.0 - 2.0 * (float(index) + 0.5) / float(count)
@@ -1013,6 +1165,20 @@ func _game_bullets() -> Array:
 
 func _game_enemies() -> Array:
 	return _game.get("_enemies")
+
+
+## Frees the shots that were fired into the shared list, so a stray one cannot hit
+## something a later check is looking at.
+func _clear_bullets() -> void:
+	var bullets := _game_bullets()
+	for bullet in bullets:
+		if is_instance_valid(bullet):
+			bullet.queue_free()
+	bullets.clear()
+
+
+func _game_mines() -> Array:
+	return _game.get("_mines")
 
 
 func _game_pickups() -> Array:

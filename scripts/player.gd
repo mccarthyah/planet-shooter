@@ -74,6 +74,10 @@ var is_dead: bool = false
 var rapid_fire_time: float = 0.0
 ## Hits the shield can still absorb before the next one hurts.
 var shield_charges: int = 0
+## Which weapon is in hand (a [enum Weapons.Id]) and which ones the run has found.
+## You start with the pulse cannon; weapon crates hand out the rest.
+var weapon: int = Weapons.Id.PULSE
+var unlocked_weapons: Array[int] = [Weapons.Id.PULSE]
 
 ## Experience collected this run, and the level it has bought so far.
 var experience: int = 0
@@ -158,6 +162,8 @@ func reset(spawn_dir: Vector3, planet_radius: float) -> void:
 	satellite_pierce = 0
 	magnetize = false
 	gilded = false
+	weapon = Weapons.Id.PULSE
+	unlocked_weapons = [Weapons.Id.PULSE]
 	_regen_timer = 0.0
 	_is_moving = false
 	move_speed = _base_move_speed
@@ -247,6 +253,38 @@ func ground_height() -> float:
 	return terrain.resting_height(surface_dir, hull_footprint)
 
 
+## Hands the ship a weapon. Returns true when it is a new one, so [Game] can say so
+## on the HUD and only switch to it in that case.
+func unlock_weapon(id: int) -> bool:
+	if not Weapons.is_valid(id):
+		return false
+	if unlocked_weapons.has(id):
+		return false
+	unlocked_weapons.append(id)
+	weapon = id
+	return true
+
+
+## Puts a weapon in hand, if the run has found it.
+func equip_weapon(id: int) -> bool:
+	if not Weapons.is_valid(id) or not unlocked_weapons.has(id):
+		return false
+	weapon = id
+	return true
+
+
+## Steps to the next weapon the run has found and returns it. With only the pulse
+## cannon in the bag this does nothing, which keeps the cycle button honest.
+func cycle_weapon() -> int:
+	weapon = Weapons.next_unlocked(weapon, unlocked_weapons)
+	return weapon
+
+
+## The weapon in hand, for anything that only wants to know the name.
+func weapon_title() -> String:
+	return Weapons.title(weapon)
+
+
 ## The radius the terrain has to be clear under for this body. [Game] passes it to
 ## [method Terrain.resolve_move] so the ship stops at a wall before its nose is
 ## buried in it.
@@ -260,9 +298,10 @@ func place(dir: Vector3) -> void:
 	_apply_transform()
 
 
-## Seconds between shots right now: rapid fire and SLIPSTREAM shorten it.
+## Seconds between shots right now: the weapon in hand, rapid fire and SLIPSTREAM
+## all shorten (or lengthen) it.
 func shot_interval() -> float:
-	var interval := fire_interval
+	var interval := fire_interval * Weapons.rate_scale(weapon)
 	if rapid_fire_time > 0.0:
 		interval *= clampf(rapid_fire_scale, 0.05, 1.0)
 	if slipstream and _is_moving:

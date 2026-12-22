@@ -13,6 +13,8 @@ extends CanvasLayer
 ## tap.
 
 signal upgrade_chosen(index: int)
+## The weapon chip was tapped (or Q/E pressed) during play.
+signal weapon_cycled()
 
 const ACCENT: Color = Color(0.45, 0.95, 0.98)
 const SOFT: Color = Color(0.72, 0.82, 0.92)
@@ -22,8 +24,10 @@ const BOSS_BAR_SIZE: Vector2 = Vector2(420.0, 14.0)
 const CARD_SIZE: Vector2 = Vector2(320.0, 232.0)
 const CARD_GAP: float = 34.0
 
-const HINT_DESKTOP: String = "Left stick / WASD: run    Right stick / arrows: aim & fire    Mouse + LMB: aim & fire"
-const HINT_TOUCH: String = "Left thumb: run    Right thumb: aim & fire    Tap: restart"
+const HINT_DESKTOP: String = "Left stick / WASD: run    Right stick / arrows: aim & fire    Mouse + LMB: aim & fire    Q/E: swap weapon"
+const HINT_TOUCH: String = "Left thumb: run    Right thumb: aim & fire    Tap the weapon chip to swap    Tap: restart"
+## The weapon chip, in the top-right corner where nothing else lives.
+const WEAPON_CHIP_RECT: Rect2 = Rect2(1010.0, 16.0, 242.0, 58.0)
 
 var _score_label: Label
 var _wave_label: Label
@@ -34,6 +38,8 @@ var _level_label: Label
 var _xp_back: ColorRect
 var _xp_fill: ColorRect
 var _trees_label: Label
+var _weapon_label: Label
+var _weapon_back: ColorRect
 var _boss_label: Label
 var _boss_back: ColorRect
 var _boss_fill: ColorRect
@@ -117,6 +123,31 @@ func _ready() -> void:
 	root.add_child(_trees_label)
 
 	# Boss bar: hidden until a boss is actually on the planet.
+	# Weapon chip: the whole arsenal in one tap-sized box in the top-right corner.
+	_weapon_back = ColorRect.new()
+	_weapon_back.color = Color(0.05, 0.14, 0.2, 0.82)
+	_weapon_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(
+		_weapon_back,
+		WEAPON_CHIP_RECT.position.x,
+		WEAPON_CHIP_RECT.position.y,
+		WEAPON_CHIP_RECT.end.x,
+		WEAPON_CHIP_RECT.end.y
+	)
+	root.add_child(_weapon_back)
+
+	_weapon_label = _make_label(22, ACCENT)
+	_place(
+		_weapon_label,
+		WEAPON_CHIP_RECT.position.x + 8.0,
+		WEAPON_CHIP_RECT.position.y,
+		WEAPON_CHIP_RECT.end.x - 8.0,
+		WEAPON_CHIP_RECT.end.y
+	)
+	_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_weapon_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	root.add_child(_weapon_label)
+
 	_boss_label = _make_label(20, Color(1.0, 0.62, 0.66))
 	_place(_boss_label, 430.0, 16.0, 850.0, 44.0)
 	_boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -151,6 +182,7 @@ func _ready() -> void:
 	update_power_ups(0.0, 0, 0.0, 0)
 	update_progress(1, 0, 4)
 	update_trees(0, 0, 0, 0, 0)
+	update_weapon(Weapons.title(Weapons.Id.PULSE), Weapons.color(Weapons.Id.PULSE), 1, 1)
 	clear_message()
 
 
@@ -175,6 +207,17 @@ func update_state(score: int, wave: int, health: int, max_health: int) -> void:
 		var ratio := clampf(float(health) / float(maxi(max_health, 1)), 0.0, 1.0)
 		_health_fill.offset_right = 28.0 + HEALTH_BAR_SIZE.x * ratio
 		_health_fill.color = Color(0.95, 0.3, 0.32).lerp(Color(0.35, 0.95, 0.6), ratio)
+
+
+## Shows the weapon in hand in the chip, in its own colour, with how much of the
+## arsenal the run has found so far.
+func update_weapon(title: String, color: Color, index: int, count: int) -> void:
+	if _weapon_label == null:
+		return
+	_weapon_label.text = "%s   %d/%d" % [title, clampi(index, 1, maxi(count, 1)), maxi(count, 1)]
+	_weapon_label.add_theme_color_override("font_color", color)
+	if _weapon_back != null:
+		_weapon_back.color = Color(color.r * 0.18, color.g * 0.18, color.b * 0.18, 0.86)
 
 
 ## Refreshes the power-up line: every timed effect counts down and the shield
@@ -474,6 +517,7 @@ func _choose_at(point: Vector2) -> bool:
 
 func _input(event: InputEvent) -> void:
 	if not _choosing:
+		_play_input(event)
 		return
 	if event is InputEventKey:
 		var key := event as InputEventKey
@@ -501,6 +545,42 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed and _choose_at(touch.position):
+			get_viewport().set_input_as_handled()
+
+
+## Input during play: the weapon chip is a button, and Q/E (or Tab) do the same
+## thing for a keyboard. The level-up screen takes over the rest.
+func _play_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed and WEAPON_CHIP_RECT.has_point(touch.position):
+			weapon_cycled.emit()
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if (
+			mouse.pressed
+			and mouse.button_index == MOUSE_BUTTON_LEFT
+			and WEAPON_CHIP_RECT.has_point(get_viewport().get_mouse_position())
+		):
+			weapon_cycled.emit()
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventJoypadButton:
+		var button := event as InputEventJoypadButton
+		if not button.pressed:
+			return
+		if button.button_index == JOY_BUTTON_Y or button.button_index == JOY_BUTTON_DPAD_UP:
+			weapon_cycled.emit()
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if not key.pressed or key.echo:
+			return
+		if key.keycode == KEY_Q or key.keycode == KEY_E or key.keycode == KEY_TAB:
+			weapon_cycled.emit()
 			get_viewport().set_input_as_handled()
 
 

@@ -33,6 +33,7 @@ every push).
 | Run | Left stick | `WASD` | Left thumb (anywhere on the left half) |
 | Aim (fires automatically while aiming) | Right stick | Arrow keys | Right thumb (anywhere on the right half) |
 | Aim + fire | — | Point with the mouse, hold **left button** | — |
+| Swap weapon | **Y** or d-pad up | `Q` / `E` / `Tab` | Tap the weapon chip, top right |
 | Restart after game over | **Start** or **A** | `R` or `Enter` | Tap the screen |
 
 On a touch screen the two rings appear in the bottom corners as a hint; the moment you put a
@@ -42,6 +43,28 @@ gamepad actions by `TwinStickInput`, which means all three input methods stay li
 
 Enemies spawn just beyond the horizon and come for you. Each hit squashes them and twelve kills
 starts the next wave; touching an enemy costs one of your five hearts.
+
+## The arsenal
+
+You start with the pulse cannon. Weapon crates hand out the rest, one at a time, and the chip in
+the top-right corner (or `Q`/`E`) swaps between everything the run has found. Each weapon is a
+different answer to the terrain, which is the point of having them:
+
+| Weapon | Fire | Terrain | Why you press it |
+| --- | --- | --- | --- |
+| **Pulse cannon** | rapid, 1 damage | stopped by rocks **and** cliffs | the baseline: cover works against you too |
+| **Railgun** | slow, 2 damage, pierces 3 enemies | goes **through rock outcrops**, still stopped by a mountain | deletes whatever is hiding behind a rock |
+| **Mortar** | slow, 2 damage, splashes 3.2 units | **ignores the relief** and arcs a shell over it | hits what is on the far side of a mountain |
+| **Mines** | places a trap instead of shooting | sits on the surface, triggers on proximity | area denial in the gaps between mountains |
+
+Mines arm in 0.35 s so they cannot go off in your face, feel for a victim within 2.4 units, blast
+everything within 3.2 units for two hearts, and give up after 14 s; six can wait at once. The
+weapon crates are a `WEAPON` pickup, and they route to the next weapon you have not found yet.
+
+Bullets carry the weapon's stats and terrain rules (`ignores_rocks` / `ignores_cliffs`), so a shot
+is resolved against the terrain by the same `_block_on_terrain()` test as before - it just asks the
+weapon first. Mortar shells lift into a shallow arc (`Bullet.lob`) so you can see them sail over the
+hills. The orbiting drones always fire the pulse cannon, whatever the ship is carrying.
 
 ## Enemies
 
@@ -156,6 +179,7 @@ seconds. Run over it to grab it:
 | Nova | orange orb | hurts every enemy on the planet for two and shoves them away from you |
 | Stasis | teal orb | every enemy moves at 40% speed for six seconds |
 | Satellite | lime orb | lends you a fifth orbiting drone for 15 seconds, on top of the ORBIT tree |
+| Weapon | pale blue orb | hands you the next weapon you have not found yet (see the arsenal above) |
 
 The HUD shows the rapid-fire, stasis and drone timers plus the shield charges under the health
 bar, and the centre message tells you what you just picked up. When you are already hurting, the
@@ -185,6 +209,8 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
+| `scripts/weapons.gd` | The arsenal as data: name, rate, damage, pierce, splash, arc height and the two terrain flags, plus the mine timing constants and the unlock/cycle rules. |
+| `scripts/mine.gd` | The proximity mine: placed on the surface, arms after a moment, blinks faster as it waits, and hurts everything within its blast. |
 | `scripts/terrain.gd` | The relief and the props: `height_at()` / `slope_at()` from a sum of Gaussians, the displaced planet mesh, the seeded rock layout, and the collision queries — `support_height()` / `resting_height()` (the ground under a whole hull, not a point), `resolve_move()` (push out of rocks, refuse or slide on steep ground, judged on the hull), `blocks_arc()` and `blocks_bullet_path()` for shots, `free_dir()` for spawns. |
 | `scripts/enemy.gd` | The six archetypes: pursuit, pack behaviour, the charger's windup/dash state machine, and the ranged enemies' hold-at-range-and-strafe behaviours. |
 | `scripts/boss.gd` | The wave boss: hover, radial burst, spiral stream and the charge attack, plus the health the HUD draws. |
@@ -229,6 +255,8 @@ All of these are exported, so you can change them in the Inspector or in code:
   (`hull_sample_spacing`, `hull_max_samples`, `hull_clearance`), `spawn_clearance`, `layout_seed`
   and the mesh resolution (`mesh_columns`, `mesh_rows`). Change the seed for a different planet;
   raise `max_walk_slope` above the mountains' slope to make everything walkable.
+* `Weapons` — `SPECS` in `scripts/weapons.gd` is the whole arsenal: one row per weapon (rate,
+  damage, pierce, splash, lob, speed, lifetime, `rocks` / `cliffs`), plus `MINE_*` for the traps.
 * `Player` — speed, turn speed, fire rate, health, invulnerability, rapid-fire strength and
   duration, shield charges, regeneration interval, slipstream bonus, and how big the ship is on
   the ground (`body_radius` for pushing out of rocks, `hull_footprint` for terrain clearance) plus

@@ -17,6 +17,7 @@ extends Node3D
 ## [br]- [b]NOVA[/b]: hurts and shoves every enemy around you
 ## [br]- [b]STASIS[/b]: slows every enemy down for a few seconds
 ## [br]- [b]SATELLITE[/b]: lends you an orbiting gun for a while
+## [br]- [b]WEAPON[/b]: hands you the next weapon in the arsenal
 ##
 ## The look is built in the scene and tinted from [method color_for], so a new
 ## kind only needs a colour, a label and one line in [method Game._apply_pickup].
@@ -30,6 +31,7 @@ enum Kind {
 	NOVA,
 	STASIS,
 	SATELLITE,
+	WEAPON,
 }
 
 const HEALTH_COLOR: Color = Color(0.35, 1.0, 0.55, 1.0)
@@ -40,6 +42,7 @@ const MAGNET_COLOR: Color = Color(0.72, 0.5, 1.0, 1.0)
 const NOVA_COLOR: Color = Color(1.0, 0.45, 0.25, 1.0)
 const STASIS_COLOR: Color = Color(0.35, 1.0, 0.9, 1.0)
 const SATELLITE_COLOR: Color = Color(0.75, 1.0, 0.35, 1.0)
+const WEAPON_COLOR: Color = Color(0.62, 0.85, 1.0, 1.0)
 ## Experience orbs are smaller and swifter than the timed power-ups.
 const EXPERIENCE_SIZE: float = 0.62
 
@@ -85,6 +88,8 @@ static func color_for(p_kind: Kind) -> Color:
 			return STASIS_COLOR
 		Kind.SATELLITE:
 			return SATELLITE_COLOR
+		Kind.WEAPON:
+			return WEAPON_COLOR
 		_:
 			return HEALTH_COLOR
 
@@ -105,6 +110,8 @@ static func label_for(p_kind: Kind) -> String:
 			return "STASIS"
 		Kind.SATELLITE:
 			return "SATELLITE"
+		Kind.WEAPON:
+			return "WEAPON"
 		_:
 			return "+1 HEALTH"
 

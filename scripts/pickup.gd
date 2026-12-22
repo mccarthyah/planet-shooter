@@ -13,6 +13,10 @@ extends Node3D
 ## [br]- [b]RAPID_FIRE[/b]: the gun fires much faster for a few seconds
 ## [br]- [b]SHIELD[/b]: absorbs the next hit completely
 ## [br]- [b]EXPERIENCE[/b]: dropped by kills, buys an upgrade choice at each level
+## [br]- [b]MAGNET[/b]: vacuums up every experience orb on the planet
+## [br]- [b]NOVA[/b]: hurts and shoves every enemy around you
+## [br]- [b]STASIS[/b]: slows every enemy down for a few seconds
+## [br]- [b]SATELLITE[/b]: lends you an orbiting gun for a while
 ##
 ## The look is built in the scene and tinted from [method color_for], so a new
 ## kind only needs a colour, a label and one line in [method Game._apply_pickup].
@@ -22,12 +26,20 @@ enum Kind {
 	RAPID_FIRE,
 	SHIELD,
 	EXPERIENCE,
+	MAGNET,
+	NOVA,
+	STASIS,
+	SATELLITE,
 }
 
 const HEALTH_COLOR: Color = Color(0.35, 1.0, 0.55, 1.0)
 const RAPID_FIRE_COLOR: Color = Color(1.0, 0.82, 0.25, 1.0)
 const SHIELD_COLOR: Color = Color(0.42, 0.8, 1.0, 1.0)
 const EXPERIENCE_COLOR: Color = Color(0.82, 0.95, 1.0, 1.0)
+const MAGNET_COLOR: Color = Color(0.72, 0.5, 1.0, 1.0)
+const NOVA_COLOR: Color = Color(1.0, 0.45, 0.25, 1.0)
+const STASIS_COLOR: Color = Color(0.35, 1.0, 0.9, 1.0)
+const SATELLITE_COLOR: Color = Color(0.75, 1.0, 0.35, 1.0)
 ## Experience orbs are smaller and swifter than the timed power-ups.
 const EXPERIENCE_SIZE: float = 0.62
 
@@ -65,6 +77,14 @@ static func color_for(p_kind: Kind) -> Color:
 			return SHIELD_COLOR
 		Kind.EXPERIENCE:
 			return EXPERIENCE_COLOR
+		Kind.MAGNET:
+			return MAGNET_COLOR
+		Kind.NOVA:
+			return NOVA_COLOR
+		Kind.STASIS:
+			return STASIS_COLOR
+		Kind.SATELLITE:
+			return SATELLITE_COLOR
 		_:
 			return HEALTH_COLOR
 
@@ -77,6 +97,14 @@ static func label_for(p_kind: Kind) -> String:
 			return "SHIELD UP"
 		Kind.EXPERIENCE:
 			return "EXPERIENCE"
+		Kind.MAGNET:
+			return "MAGNET"
+		Kind.NOVA:
+			return "NOVA"
+		Kind.STASIS:
+			return "STASIS"
+		Kind.SATELLITE:
+			return "SATELLITE"
 		_:
 			return "+1 HEALTH"
 
@@ -110,6 +138,12 @@ func _process(delta: float) -> void:
 	_set_emission(_core, glow_energy * pulse)
 	if _glow != null:
 		_glow.light_energy = 1.2 * pulse
+
+
+## Re-seats the pickup after [Game] has slid it along the surface (the MAGNETIZE
+## perk pulls experience orbs towards the player).
+func refresh_position() -> void:
+	_apply_transform()
 
 
 ## True once the pickup has been grabbed or has timed out.

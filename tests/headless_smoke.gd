@@ -235,15 +235,19 @@ func _process(delta: float) -> void:
 		_check("the level soaks up the experience it cost", _player.experience == 0)
 		_check("every level costs more than the last", _player.experience_to_next() > needed)
 
-		# --- three cards, one per tree ---------------------------------------
+		# --- three cards dealt from the five trees ---------------------------
 		var cards: Array[Dictionary] = _game.call("_roll_choices")
 		_check("a level-up offers three choices", cards.size() == 3)
 		_check(
-			"the three choices are the three trees",
+			"the three choices are three different trees",
 			int(cards[0]["tree"]) != int(cards[1]["tree"])
 			and int(cards[1]["tree"]) != int(cards[2]["tree"])
 			and int(cards[0]["tree"]) != int(cards[2]["tree"])
 		)
+		var drawn: Array[int] = []
+		for card in cards:
+			drawn.append(int(card["tree"]))
+		_check("the cards come from the five-tree pool", _all_in_pool(drawn))
 		_check("cards name the level they would buy", int(cards[0]["level"]) == 1 and str(cards[0]["bonus"]) != "")
 
 		# --- the world freezes while the player picks ------------------------
@@ -310,6 +314,45 @@ func _process(delta: float) -> void:
 		_player.reset(_player.surface_dir, _game.planet_radius)
 		_check("resetting returns the ship to its base stats", _player.tree_level(Upgrades.Branch.ENGINE) == 0 and not _player.slipstream)
 
+		# --- ORBIT: drones and their milestones ------------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		_game.call("_start_run")
+		_check("a fresh ship has no drones yet", _player.total_satellites() == 0)
+		_player.grant_upgrade(Upgrades.Branch.ORBIT)
+		_check("an ORBIT level adds a drone", _player.total_satellites() == 1)
+		for i in range(4):
+			_player.grant_upgrade(Upgrades.Branch.ORBIT)
+		_check("ORBIT 5 unlocks TWIN SHOT", _player.satellite_twin)
+		_check("ORBIT is capped so the ring cannot grow forever", _player.total_satellites() <= _player.max_orbiting_guns)
+		var satellites := _game.get("_satellites") as Array
+		_game.call("_sync_satellites")
+		_check("the game spawns one drone per orbiting gun", satellites.size() == _player.total_satellites())
+		if satellites.size() > 0:
+			var drone: Satellite = satellites[0]
+			drone.step(0.1, _player.surface_dir)
+			_check("drones hover above the surface", absf(drone.surface_dir.length() - 1.0) < ATOL)
+			_check("drones sit off to the side of the player", drone.surface_dir.distance_to(_player.surface_dir) > 0.01)
+		for i in range(5):
+			_player.grant_upgrade(Upgrades.Branch.ORBIT)
+		_check("ORBIT 10 unlocks ORBITAL LANCE", _player.satellite_pierce == 1)
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		_game.call("_start_run")
+
+		# --- LUCK: pickup haste, magnetize and gilded ------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var base_haste := _player.pickup_haste()
+		for i in range(5):
+			_player.grant_upgrade(Upgrades.Branch.LUCK)
+		_check("a LUCK level shortens the wait between pickups", _player.pickup_haste() < base_haste)
+		_check("LUCK 5 unlocks MAGNETIZE", _player.magnetize)
+		_check("LUCK 3 already pays extra experience", _player.experience_bonus() >= 1)
+		for i in range(5):
+			_player.grant_upgrade(Upgrades.Branch.LUCK)
+		_check("LUCK 10 unlocks GILDED", _player.gilded)
+		_check("GILDED doubles the experience bonus", _player.experience_bonus() >= 4)
+		_check("LUCK 5 did not unlock another tree's perk", not _player.slipstream and not _player.regenerator)
+		_player.reset(_player.surface_dir, _game.planet_radius)
+
 		# --- experience orbs -------------------------------------------------
 		var orbs := _game_pickups()
 		orbs.clear()
@@ -320,6 +363,71 @@ func _process(delta: float) -> void:
 			_check("the orb knows what it is worth", orb.kind == Pickup.Kind.EXPERIENCE and orb.xp_amount == 2)
 		_game.call("_step_pickups")
 		_check("walking over an orb banks the experience", _player.experience == 2)
+
+		# --- MAGNET: every orb on the planet, from anywhere -------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		for i in range(3):
+			_game.call("_drop_experience", _far_dir(), 1)
+		var orbs_before := _game_pickups().size()
+		_check("orbs scattered away from the player are still on the planet", orbs_before == 3)
+		_player.experience = 0
+		_game.call("_apply_pickup", Pickup.Kind.MAGNET, 1)
+		_check("MAGNET vacuums up orbs it never touched", _game_pickups().is_empty())
+		_check("MAGNET banks the experience of every orb", _player.experience == 3)
+
+		# --- NOVA: hurts everything nearby -----------------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var enemies := _game_enemies()
+		enemies.clear()
+		for i in range(3):
+			var foe := ENEMY_SCENE.instantiate() as Enemy
+			_game.get_node("Entities").add_child(foe)
+			foe.setup(_far_dir(), _game.planet_radius)
+			enemies.append(foe)
+		_check("NOVA reports every enemy it hit", int(_game.call("_detonate_nova")) == 3)
+		for spent in enemies:
+			if is_instance_valid(spent):
+				spent.queue_free()
+		enemies.clear()
+
+		# --- STASIS: slows the world ------------------------------------------
+		_game.set("_stasis_time", 0.0)
+		_game.call("_apply_pickup", Pickup.Kind.STASIS, 1)
+		_check("STASIS freezes the clock for a while", float(_game.get("_stasis_time")) > 0.0)
+
+		# --- SATELLITE: a temporary drone that expires ------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var owned := _player.total_satellites()
+		_game.call("_apply_pickup", Pickup.Kind.SATELLITE, 1)
+		_check("SATELLITE lends an extra drone", _player.total_satellites() == owned + 1)
+		_player.call("_update_drones", _player.satellite_pickup_seconds + 1.0)
+		_check("the borrowed drone leaves when its time is up", _player.total_satellites() == owned)
+
+		# --- every kind has its own label and colour --------------------------
+		var labels := {}
+		var colours := {}
+		for kind in Pickup.Kind.values():
+			labels[str(Pickup.label_for(kind))] = true
+			colours[Pickup.color_for(kind)] = true
+		_check("every pickup kind has its own label", labels.size() == Pickup.Kind.size())
+		_check("every pickup kind has its own colour", colours.size() == Pickup.Kind.size())
+
+		# --- the HUD describes all of it -------------------------------------
+		_hud.update_power_ups(3.0, 2, 4.0, 3)
+		var power_text := str((_hud.get("_power_label") as Label).text)
+		_check(
+			"the HUD lists every effect that is running",
+			power_text.contains("RAPID FIRE")
+			and power_text.contains("SHIELD x2")
+			and power_text.contains("STASIS")
+			and power_text.contains("DRONES x3")
+		)
+		_hud.update_trees(1, 2, 3, 4, 5)
+		var tree_text := str((_hud.get("_trees_label") as Label).text)
+		_check(
+			"the HUD shows a level for all five trees",
+			tree_text.contains("ORBIT 4") and tree_text.contains("LUCK 5") and tree_text.contains("GUNS 1")
+		)
 
 	if _elapsed > RUN_TIME:
 		_finish()
@@ -335,6 +443,18 @@ func _game_enemies() -> Array:
 
 func _game_pickups() -> Array:
 	return _game.get("_pickups")
+
+
+func _far_dir() -> Vector3:
+	return SphereMath.advance_dir(_player.surface_dir, SphereMath.tangent_hint(_player.surface_dir), 0.35)
+
+
+func _all_in_pool(branches: Array[int]) -> bool:
+	var pool := Upgrades.all_branches()
+	for branch in branches:
+		if not pool.has(branch):
+			return false
+	return true
 
 
 func _index_of_tree(cards: Array, tree: int) -> int:

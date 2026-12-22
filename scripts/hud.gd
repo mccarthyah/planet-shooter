@@ -8,8 +8,9 @@ extends CanvasLayer
 ## bar, the settled upgrade levels, a transient centre message (wave banners,
 ## "game over", pickup toasts) and a controls hint.
 ##
-## It also owns the level-up screen: three cards, one per [Upgrades] tree, picked
-## with 1/2/3, the arrows and Enter, a gamepad d-pad and A, the mouse or a tap.
+## It also owns the level-up screen: three cards drawn from the [Upgrades] trees,
+## picked with 1/2/3, the arrows and Enter, a gamepad d-pad and A, the mouse or a
+## tap.
 
 signal upgrade_chosen(index: int)
 
@@ -81,7 +82,8 @@ func _ready() -> void:
 	root.add_child(_health_fill)
 
 	_power_label = _make_label(18, ACCENT)
-	_place(_power_label, 28.0, 126.0, 560.0, 150.0)
+	# Wide enough for rapid fire, stasis and the drone count side by side.
+	_place(_power_label, 28.0, 126.0, 980.0, 150.0)
 	root.add_child(_power_label)
 
 	_message_label = _make_label(40, Color(1.0, 0.98, 0.9))
@@ -123,9 +125,9 @@ func _ready() -> void:
 	root.add_child(_hint_label)
 
 	update_state(0, 1, 5, 5)
-	update_power_ups(0.0, 0)
+	update_power_ups(0.0, 0, 0.0, 0)
 	update_progress(1, 0, 4)
-	update_trees(0, 0, 0)
+	update_trees(0, 0, 0, 0, 0)
 	clear_message()
 
 
@@ -152,8 +154,9 @@ func update_state(score: int, wave: int, health: int, max_health: int) -> void:
 		_health_fill.color = Color(0.95, 0.3, 0.32).lerp(Color(0.35, 0.95, 0.6), ratio)
 
 
-## Refreshes the power-up line: rapid fire counts down, shields show as charges.
-func update_power_ups(rapid_seconds: float, shields: int) -> void:
+## Refreshes the power-up line: every timed effect counts down and the shield
+## charges show as a stack.
+func update_power_ups(rapid_seconds: float, shields: int, stasis_seconds: float = 0.0, drones: int = 0) -> void:
 	if _power_label == null:
 		return
 	var parts := PackedStringArray()
@@ -161,6 +164,10 @@ func update_power_ups(rapid_seconds: float, shields: int) -> void:
 		parts.append("RAPID FIRE %.1fs" % rapid_seconds)
 	if shields > 0:
 		parts.append("SHIELD x%d" % shields)
+	if stasis_seconds > 0.0:
+		parts.append("STASIS %.1fs" % stasis_seconds)
+	if drones > 0:
+		parts.append("DRONES x%d" % drones)
 	_power_label.text = "    ".join(parts)
 
 
@@ -175,14 +182,15 @@ func update_progress(level: int, experience: int, needed: int) -> void:
 
 
 ## Levels bought in each upgrade tree.
-func update_trees(guns: int, engine: int, hull: int) -> void:
+func update_trees(guns: int, engine: int, hull: int, orbit: int = 0, luck: int = 0) -> void:
 	if _trees_label == null:
 		return
-	_trees_label.text = "%s %d    %s %d    %s %d" % [
-		Upgrades.title(Upgrades.Branch.GUNS), guns,
-		Upgrades.title(Upgrades.Branch.ENGINE), engine,
-		Upgrades.title(Upgrades.Branch.HULL), hull,
-	]
+	var parts := PackedStringArray()
+	var levels: Array[int] = [guns, engine, hull, orbit, luck]
+	var branches := Upgrades.all_branches()
+	for i in range(mini(levels.size(), branches.size())):
+		parts.append("%s %d" % [Upgrades.title(branches[i]), levels[i]])
+	_trees_label.text = "    ".join(parts)
 
 
 ## True while the level-up cards are on screen (the world is frozen then).

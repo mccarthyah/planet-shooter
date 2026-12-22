@@ -40,6 +40,12 @@ signal died()
 @export var regen_interval: float = 6.0
 ## Fire-rate multiplier of the SLIPSTREAM milestone while running.
 @export var slipstream_fire_scale: float = 0.75
+## Most orbiting drones the ORBIT tree can give you.
+@export var max_orbiting_guns: int = 4
+## Drones a SATELLITE pickup adds on top of the permanent ones.
+@export var max_bonus_satellites: int = 2
+## Seconds a SATELLITE pickup keeps its drone alive.
+@export var satellite_pickup_seconds: float = 15.0
 
 ## Where the player sits on the planet (unit vector, planet centre -> player).
 var surface_dir: Vector3 = Vector3.UP
@@ -58,6 +64,12 @@ var shield_charges: int = 0
 var experience: int = 0
 var level: int = 1
 
+## Orbiting guns bought with the ORBIT tree, and the temporary ones a SATELLITE
+## pickup lends you.
+var orbiting_guns: int = 0
+var temporary_satellites: int = 0
+var satellite_time: float = 0.0
+
 ## Milestone perks that are switched on (see [Upgrades]).
 var spread_shots: int = 0
 var pierce_rounds: int = 0
@@ -65,6 +77,10 @@ var slipstream: bool = false
 var shockwave: bool = false
 var regenerator: bool = false
 var bulwark: bool = false
+var satellite_twin: bool = false
+var satellite_pierce: int = 0
+var magnetize: bool = false
+var gilded: bool = false
 
 var _fire_cooldown: float = 0.0
 var _invulnerability: float = 0.0
@@ -76,6 +92,8 @@ var _death_tween: Tween
 var _guns_level: int = 0
 var _engine_level: int = 0
 var _hull_level: int = 0
+var _orbit_level: int = 0
+var _luck_level: int = 0
 var _regen_timer: float = 0.0
 var _is_moving: bool = false
 
@@ -106,12 +124,21 @@ func reset(spawn_dir: Vector3, planet_radius: float) -> void:
 	_guns_level = 0
 	_engine_level = 0
 	_hull_level = 0
+	_orbit_level = 0
+	_luck_level = 0
+	orbiting_guns = 0
+	temporary_satellites = 0
+	satellite_time = 0.0
 	spread_shots = 0
 	pierce_rounds = 0
 	slipstream = false
 	shockwave = false
 	regenerator = false
 	bulwark = false
+	satellite_twin = false
+	satellite_pierce = 0
+	magnetize = false
+	gilded = false
 	_regen_timer = 0.0
 	_is_moving = false
 	move_speed = _base_move_speed
@@ -149,6 +176,7 @@ func step(delta: float) -> void:
 	rapid_fire_time = maxf(0.0, rapid_fire_time - delta)
 	_update_invulnerability_blink(delta)
 	_is_moving = false
+	_update_drones(delta)
 	_update_regen(delta)
 
 	var camera := get_viewport().get_camera_3d()
@@ -213,53 +241,104 @@ func add_experience(amount: int) -> int:
 	return gained
 
 
-## How many levels this run has put into [param tree].
-func tree_level(tree: int) -> int:
-	if tree == Upgrades.Branch.ENGINE:
+## How many levels this run has put into [param branch].
+func tree_level(branch: int) -> int:
+	if branch == Upgrades.Branch.ENGINE:
 		return _engine_level
-	if tree == Upgrades.Branch.HULL:
+	if branch == Upgrades.Branch.HULL:
 		return _hull_level
+	if branch == Upgrades.Branch.ORBIT:
+		return _orbit_level
+	if branch == Upgrades.Branch.LUCK:
+		return _luck_level
 	return _guns_level
 
 
-## Spends a level-up on [param tree]: bumps it and applies the bonus, including
-## the tree's unique perk when the new level is a milestone.
-func grant_upgrade(tree: int) -> void:
-	var next_level := tree_level(tree) + 1
-	if tree == Upgrades.Branch.ENGINE:
+## Spends a level-up on [param branch]: bumps it and applies the bonus,
+## including that tree's unique perk when the new level is a milestone.
+func grant_upgrade(branch: int) -> void:
+	var next_level := tree_level(branch) + 1
+	if branch == Upgrades.Branch.ENGINE:
 		_engine_level = next_level
 		var growth := pow(1.07, float(next_level))
 		move_speed = _base_move_speed * growth
 		turn_speed = _base_turn_speed * growth
-	elif tree == Upgrades.Branch.HULL:
+	elif branch == Upgrades.Branch.HULL:
 		_hull_level = next_level
 		max_health = _base_max_health + next_level
 		health = max_health
 		health_changed.emit(health, max_health)
+	elif branch == Upgrades.Branch.ORBIT:
+		_orbit_level = next_level
+		orbiting_guns = mini(next_level, max_orbiting_guns)
+	elif branch == Upgrades.Branch.LUCK:
+		_luck_level = next_level
 	else:
 		_guns_level = next_level
 		fire_interval = maxf(0.04, _base_fire_interval * pow(0.88, float(next_level)))
-	_apply_milestone(tree, next_level)
+	_apply_milestone(branch, next_level)
 
 
-func _apply_milestone(tree: int, at_level: int) -> void:
+func _apply_milestone(branch: int, at_level: int) -> void:
 	var tier := Upgrades.milestone_tier(at_level)
 	if tier < 0:
 		return
-	if tree == Upgrades.Branch.ENGINE:
+	if branch == Upgrades.Branch.ENGINE:
 		if tier == 0:
 			slipstream = true
 		else:
 			shockwave = true
-	elif tree == Upgrades.Branch.HULL:
+	elif branch == Upgrades.Branch.HULL:
 		if tier == 0:
 			regenerator = true
 		else:
 			bulwark = true
+	elif branch == Upgrades.Branch.ORBIT:
+		if tier == 0:
+			satellite_twin = true
+		else:
+			satellite_pierce = 1
+	elif branch == Upgrades.Branch.LUCK:
+		if tier == 0:
+			magnetize = true
+		else:
+			gilded = true
 	elif tier == 0:
 		spread_shots = 2
 	else:
 		pierce_rounds = 1
+
+
+## Drones currently flying with the ship (permanent plus the temporary one).
+func total_satellites() -> int:
+	return mini(orbiting_guns + temporary_satellites, max_orbiting_guns + max_bonus_satellites)
+
+
+## Lends the ship a drone for a while (the SATELLITE pickup).
+func add_temporary_satellites(count: int, seconds: float) -> void:
+	if is_dead or count <= 0 or seconds <= 0.0:
+		return
+	temporary_satellites = mini(temporary_satellites + count, max_bonus_satellites)
+	satellite_time = maxf(satellite_time, 0.0) + seconds
+
+
+## Multiplier for the gap between random pickups: LUCK makes them come quicker.
+func pickup_haste() -> float:
+	return pow(0.92, float(_luck_level))
+
+
+## Extra experience every orb is worth, from the LUCK tree (doubled by GILDED).
+func experience_bonus() -> int:
+	var bonus := floori(float(_luck_level) / 3.0)
+	return bonus * 2 if gilded else bonus
+
+
+func _update_drones(delta: float) -> void:
+	if satellite_time <= 0.0:
+		return
+	satellite_time = maxf(0.0, satellite_time - delta)
+	if satellite_time <= 0.0:
+		temporary_satellites = 0
 
 
 ## Heals up to [member max_health]. Returns false when there was nothing to heal,

@@ -12,16 +12,23 @@ extends Node3D
 ## Frame order matters:
 ## [br]1. camera follows (so stick input matches what the player sees)
 ## [br]2. player steps
-## [br]3. enemies step, bullets step
-## [br]4. pickups are collected (experience may level the player up)
-## [br]5. hits are resolved
+## [br]3. the orbiting drones catch up with the player, then fly and shoot
+## [br]4. enemies step (stasis slows their clock), bullets step
+## [br]5. pickups are collected (experience may level the player up)
+## [br]6. hits are resolved
 ##
-## Level-ups pause the world: [Game] draws one card per [Upgrades] tree, the
-## [Hud] shows them, and the run only continues once the player picked one.
+## The drones are [Satellite] nodes owned by this script: [Player] only says how
+## many guns the ship has, [Game] spawns one node each, picks their targets and
+## puts the bullets in the same list the player's own shots go into.
+##
+## Level-ups pause the world: [Game] deals three cards drawn from the [Upgrades]
+## trees, the [Hud] shows them, and the run only continues once the player picked
+## one.
 
 const ENEMY_SCENE: PackedScene = preload("res://scenes/enemy.tscn")
 const BULLET_SCENE: PackedScene = preload("res://scenes/bullet.tscn")
 const PICKUP_SCENE: PackedScene = preload("res://scenes/pickup.tscn")
+const SATELLITE_SCENE: PackedScene = preload("res://scenes/satellite.tscn")
 
 ## Radius of the battleground sphere. Everything else derives from it.
 @export var planet_radius: float = 30.0
@@ -54,6 +61,16 @@ const PICKUP_SCENE: PackedScene = preload("res://scenes/pickup.tscn")
 @export var shockwave_radius: float = 7.0
 @export var shockwave_distance: float = 3.5
 
+## --- pickups that change the fight ------------------------------------------
+## Damage the NOVA pickup deals to everything on the planet.
+@export var nova_damage: int = 2
+## How much slower enemies move during STASIS, and for how long.
+@export var stasis_factor: float = 0.4
+@export var stasis_duration: float = 6.0
+## How far the MAGNETIZE perk pulls experience orbs from, and how fast.
+@export var magnet_radius: float = 14.0
+@export var magnet_speed: float = 26.0
+
 ## --- difficulty ramp -------------------------------------------------------
 ## Every this many waves enemies gain one extra hit point.
 @export var waves_per_health_bonus: int = 3
@@ -84,6 +101,7 @@ const PICKUP_SCENE: PackedScene = preload("res://scenes/pickup.tscn")
 var _enemies: Array[Enemy] = []
 var _bullets: Array[Bullet] = []
 var _pickups: Array[Pickup] = []
+var _satellites: Array[Satellite] = []
 var _rng := RandomNumberGenerator.new()
 
 var _score: int = 0
@@ -92,6 +110,7 @@ var _kills: int = 0
 var _spawn_interval: float = 1.5
 var _spawn_timer: float = 0.0
 var _pickup_timer: float = 5.0
+var _stasis_time: float = 0.0
 var _choosing: bool = false
 var _pending_level_ups: int = 0
 var _active_choices: Array[Dictionary] = []
@@ -123,9 +142,12 @@ func _process(delta: float) -> void:
 		_refresh_hud()
 		return
 
+	_stasis_time = maxf(0.0, _stasis_time - delta)
 	_camera_rig.follow(_player.global_position, _player.surface_dir, delta)
 	_player.step(delta)
-	_step_enemies(delta)
+	_sync_satellites()
+	_step_enemies(delta * (stasis_factor if _stasis_time > 0.0 else 1.0))
+	_step_satellites(delta)
 	_step_bullets(delta)
 	_step_pickups()
 	_resolve_bullet_hits()
@@ -137,12 +159,19 @@ func _process(delta: float) -> void:
 
 func _refresh_hud() -> void:
 	_hud.update_state(_score, _wave, _player.health, _player.max_health)
-	_hud.update_power_ups(_player.rapid_fire_time, _player.shield_charges)
+	_hud.update_power_ups(
+		_player.rapid_fire_time,
+		_player.shield_charges,
+		_stasis_time,
+		_player.total_satellites()
+	)
 	_hud.update_progress(_player.level, _player.experience, _player.experience_to_next())
 	_hud.update_trees(
 		_player.tree_level(Upgrades.Branch.GUNS),
 		_player.tree_level(Upgrades.Branch.ENGINE),
-		_player.tree_level(Upgrades.Branch.HULL)
+		_player.tree_level(Upgrades.Branch.HULL),
+		_player.tree_level(Upgrades.Branch.ORBIT),
+		_player.tree_level(Upgrades.Branch.LUCK)
 	)
 
 
@@ -161,6 +190,10 @@ func _start_run() -> void:
 		if is_instance_valid(pickup):
 			pickup.queue_free()
 	_pickups.clear()
+	for satellite in _satellites:
+		if is_instance_valid(satellite):
+			satellite.queue_free()
+	_satellites.clear()
 
 	_score = 0
 	_wave = 1
@@ -169,6 +202,7 @@ func _start_run() -> void:
 	_spawn_timer = first_spawn_delay
 	_pickup_timer = pickup_first_delay
 	_game_over = false
+	_stasis_time = 0.0
 	_choosing = false
 	_pending_level_ups = 0
 	_active_choices.clear()
@@ -220,16 +254,8 @@ func _resolve_bullet_hits() -> void:
 			if _arc_distance(bullet.surface_dir, enemy.surface_dir) > bullet_hit_distance:
 				continue
 			bullet.last_hit_id = enemy.get_instance_id()
-			var was_elite := enemy.is_elite()
-			var killed := enemy.take_hit(1)
-			if killed:
-				_kills += 1
-				_score += score_per_kill * _wave * (elite_score_multiplier if was_elite else 1)
-				_check_wave()
-				_drop_experience(
-					enemy.surface_dir,
-					experience_per_kill * (elite_score_multiplier if was_elite else 1)
-				)
+			if enemy.take_hit(1):
+				_register_kill(enemy)
 			if bullet.pierce > 0:
 				bullet.pierce -= 1
 			else:
@@ -277,7 +303,8 @@ func _update_spawning(delta: float) -> void:
 	if _pickup_timer <= 0.0:
 		if _pickups.size() < max_pickups:
 			_spawn_pickup()
-		_pickup_timer = _rng.randf_range(pickup_interval_min, pickup_interval_max)
+		var gap := _rng.randf_range(pickup_interval_min, pickup_interval_max)
+		_pickup_timer = maxf(gap * _player.pickup_haste(), 2.0)
 
 
 func _spawn_enemy() -> void:
@@ -324,20 +351,34 @@ func _spawn_pickup() -> void:
 	_pickups.append(pickup)
 
 
-## Hearts when the player is hurt, otherwise an even spread of everything.
+## Hearts when the player is hurt, otherwise a spread over everything.
 func _roll_pickup_kind() -> Pickup.Kind:
 	var roll := _rng.randf()
 	if float(_player.health) <= float(_player.max_health) * 0.5:
-		if roll < 0.7:
+		if roll < 0.45:
 			return Pickup.Kind.HEALTH
-		if roll < 0.9:
+		if roll < 0.60:
 			return Pickup.Kind.SHIELD
-		return Pickup.Kind.RAPID_FIRE
-	if roll < 0.4:
+		if roll < 0.72:
+			return Pickup.Kind.NOVA
+		if roll < 0.84:
+			return Pickup.Kind.STASIS
+		if roll < 0.92:
+			return Pickup.Kind.SATELLITE
+		return Pickup.Kind.MAGNET
+	if roll < 0.18:
 		return Pickup.Kind.HEALTH
-	if roll < 0.7:
+	if roll < 0.33:
 		return Pickup.Kind.SHIELD
-	return Pickup.Kind.RAPID_FIRE
+	if roll < 0.48:
+		return Pickup.Kind.RAPID_FIRE
+	if roll < 0.60:
+		return Pickup.Kind.MAGNET
+	if roll < 0.72:
+		return Pickup.Kind.NOVA
+	if roll < 0.86:
+		return Pickup.Kind.STASIS
+	return Pickup.Kind.SATELLITE
 
 
 ## Collects everything the player is standing on and drops expired pickups.
@@ -349,6 +390,7 @@ func _step_pickups() -> void:
 			continue
 		if _player.is_dead or _game_over:
 			continue
+		_drift_towards_player(pickup)
 		if _arc_distance(pickup.surface_dir, _player.surface_dir) > pickup_collect_distance:
 			continue
 		var kind := pickup.kind
@@ -359,6 +401,25 @@ func _step_pickups() -> void:
 		_apply_pickup(kind, amount)
 
 
+## The MAGNETIZE perk: experience orbs inside the magnet radius crawl towards
+## the player, so a LUCK build hoovers up the planet without extra effort.
+func _drift_towards_player(pickup: Pickup) -> void:
+	if not _player.magnetize or pickup.kind != Pickup.Kind.EXPERIENCE:
+		return
+	var distance := _arc_distance(pickup.surface_dir, _player.surface_dir)
+	if distance > magnet_radius or distance <= pickup_collect_distance:
+		return
+	var heading := SphereMath.project_tangent(_player.surface_dir - pickup.surface_dir, pickup.surface_dir)
+	if heading.length_squared() < 0.000001:
+		return
+	var travel := minf(
+		magnet_speed * get_process_delta_time() / maxf(planet_radius, 1.0),
+		distance / maxf(planet_radius, 1.0)
+	)
+	pickup.surface_dir = SphereMath.advance_dir(pickup.surface_dir, heading.normalized(), travel)
+	pickup.refresh_position()
+
+
 func _apply_pickup(kind: Pickup.Kind, amount: int = 1) -> void:
 	match kind:
 		Pickup.Kind.RAPID_FIRE:
@@ -367,15 +428,114 @@ func _apply_pickup(kind: Pickup.Kind, amount: int = 1) -> void:
 		Pickup.Kind.SHIELD:
 			_player.add_shield(1)
 			_hud.show_message(Pickup.label_for(kind), 1.0)
+		Pickup.Kind.MAGNET:
+			var grabbed := _collect_all_experience()
+			_hud.show_message("MAGNET +%d XP" % grabbed if grabbed > 0 else "MAGNET: NO ORBS", 1.2)
+		Pickup.Kind.NOVA:
+			_detonate_nova()
+		Pickup.Kind.STASIS:
+			_stasis_time = maxf(_stasis_time, stasis_duration)
+			_hud.show_message(Pickup.label_for(kind), 1.0)
+		Pickup.Kind.SATELLITE:
+			_player.add_temporary_satellites(1, _player.satellite_pickup_seconds)
+			_hud.show_message(Pickup.label_for(kind), 1.0)
 		Pickup.Kind.EXPERIENCE:
-			_queue_level_ups(_player.add_experience(amount))
+			var bonus := _player.experience_bonus()
+			_queue_level_ups(_player.add_experience(amount + bonus))
 		_:
 			if _player.heal(1):
 				_hud.show_message(Pickup.label_for(kind), 1.0)
 			else:
-				var bonus := score_per_kill * _wave
-				_score += bonus
-				_hud.show_message("FULL HEALTH +%d" % bonus, 1.0)
+				var bounty := score_per_kill * _wave
+				_score += bounty
+				_hud.show_message("FULL HEALTH +%d" % bounty, 1.0)
+
+
+## MAGNET: every experience orb on the planet comes to the player right now.
+func _collect_all_experience() -> int:
+	var total := 0
+	for i in range(_pickups.size() - 1, -1, -1):
+		var pickup := _pickups[i]
+		if not is_instance_valid(pickup) or pickup.kind != Pickup.Kind.EXPERIENCE:
+			continue
+		total += pickup.xp_amount
+		pickup.collected = true
+		pickup.queue_free()
+		_pickups.remove_at(i)
+	if total > 0:
+		_queue_level_ups(_player.add_experience(total))
+	return total
+
+
+## NOVA: hurts and shoves every enemy around the player.
+func _detonate_nova() -> int:
+	var hits := 0
+	for enemy in _enemies:
+		if not is_instance_valid(enemy) or enemy.is_dying():
+			continue
+		hits += 1
+		enemy.knock_back(_player.surface_dir, shockwave_distance)
+		if enemy.take_hit(nova_damage):
+			_register_kill(enemy)
+	_hud.show_message("NOVA x%d" % hits if hits > 0 else "NOVA: CLEAR", 1.0)
+	return hits
+
+
+## Shared by bullet hits and novas: score, experience and wave bookkeeping.
+func _register_kill(enemy: Enemy) -> void:
+	_kills += 1
+	var multiplier := elite_score_multiplier if enemy.is_elite() else 1
+	_score += score_per_kill * _wave * multiplier
+	_check_wave()
+	_drop_experience(enemy.surface_dir, experience_per_kill * multiplier)
+
+
+func _nearest_enemy(from_dir: Vector3) -> Enemy:
+	var best: Enemy = null
+	var best_distance := INF
+	for enemy in _enemies:
+		if not is_instance_valid(enemy) or enemy.is_dying():
+			continue
+		var distance := _arc_distance(enemy.surface_dir, from_dir)
+		if distance < best_distance:
+			best_distance = distance
+			best = enemy
+	return best
+
+
+# --- orbiting guns -----------------------------------------------------------
+
+## Keeps one drone per gun the player currently owns.
+func _sync_satellites() -> void:
+	var wanted := _player.total_satellites()
+	while _satellites.size() < wanted:
+		var drone := SATELLITE_SCENE.instantiate() as Satellite
+		_entities.add_child(drone)
+		drone.setup(float(_satellites.size()) * TAU / 3.0, planet_radius)
+		_satellites.append(drone)
+	while _satellites.size() > wanted:
+		var spare: Satellite = _satellites.pop_back()
+		if is_instance_valid(spare):
+			spare.queue_free()
+
+
+func _step_satellites(delta: float) -> void:
+	for drone in _satellites:
+		if not is_instance_valid(drone):
+			continue
+		drone.step(delta, _player.surface_dir)
+		if not drone.wants_to_fire():
+			continue
+		var target := _nearest_enemy(drone.surface_dir)
+		if target == null:
+			continue
+		var heading := drone.direction_to(target.surface_dir)
+		if heading == Vector3.ZERO:
+			continue
+		drone.consume_shot()
+		_spawn_bullet_at(heading, drone.surface_dir, _player.satellite_pierce)
+		if _player.satellite_twin:
+			_spawn_bullet_at(_rotate_around_surface(heading, spread_step), drone.surface_dir, _player.satellite_pierce)
 
 
 func _drop_experience(at_dir: Vector3, amount: int) -> void:
@@ -455,13 +615,17 @@ func _on_player_fired(direction: Vector3) -> void:
 
 
 func _spawn_bullet(direction: Vector3) -> void:
-	# The muzzle sits slightly in front of the avatar, which on a sphere is just
-	# a small extra step along the surface.
-	var spawn_dir := SphereMath.advance_dir(_player.surface_dir, direction, 0.9 / maxf(planet_radius, 1.0))
+	_spawn_bullet_at(direction, _player.surface_dir, _player.pierce_rounds)
+
+
+func _spawn_bullet_at(direction: Vector3, from_dir: Vector3, pierce: int) -> void:
+	# The muzzle sits slightly in front of whatever fired, which on a sphere is
+	# just a small extra step along the surface.
+	var spawn_dir := SphereMath.advance_dir(from_dir, direction, 0.9 / maxf(planet_radius, 1.0))
 	var bullet := BULLET_SCENE.instantiate() as Bullet
 	_entities.add_child(bullet)
 	bullet.setup(spawn_dir, direction, planet_radius)
-	bullet.pierce = _player.pierce_rounds
+	bullet.pierce = pierce
 	_bullets.append(bullet)
 
 

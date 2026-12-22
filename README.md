@@ -47,7 +47,7 @@ five hearts.
 ## Experience, levels and upgrade trees
 
 Every kill drops an experience orb (elites drop three). Orbs are collected by running over them,
-and each level-up **freezes the world** and offers three cards — one per upgrade tree. The
+and each level-up **freezes the world** and deals three cards drawn from the five trees. The
 player spends that level on exactly one tree, so specialising is a real choice:
 
 | Tree | Every level | Unique perk at level 5 | Unique perk at level 10 |
@@ -55,9 +55,12 @@ player spends that level on exactly one tree, so specialising is a real choice:
 | **GUNS** (orange) | +12% fire rate | **SPREAD SHOT** — shots fan out three ways | **PIERCING ROUNDS** — shots fly through one enemy |
 | **ENGINE** (cyan) | +7% run speed and turn rate | **SLIPSTREAM** — fire 25% faster while you run | **IMPACT PULSE** — taking a hit shoves nearby enemies away |
 | **HULL** (green) | +1 maximum heart | **REGENERATOR** — regain a heart every 6 s | **BULWARK** — every wave starts with a shield charge |
+| **ORBIT** (violet) | +1 orbiting drone (up to four) that fires on its own | **TWIN SHOT** — drones fire two shots at once | **ORBITAL LANCE** — drone shots pierce one enemy |
+| **LUCK** (gold) | −8% wait between pickups, +1 XP per orb every third level | **MAGNETIZE** — experience orbs drift towards you | **GILDED** — experience orbs are worth double |
 
 Pick a card with `1` / `2` / `3`, the arrow keys and `Enter`, the gamepad d-pad and `A`, the
-mouse, or by tapping it. The HUD shows your level, the experience bar towards the next level and
+mouse, or by tapping it. The three cards are always three different trees, shuffled fresh each
+level-up, so the same pick is rarely offered twice in a row. The HUD shows your level, the experience bar towards the next level and
 the settled level of each tree. A milestone card says so in yellow, so you can see when a pick is
 about to unlock a tree's unique bonus. Levels cost more experience each time (`4 + 2` per level
 already earned), and the whole progression resets with the run.
@@ -72,10 +75,15 @@ seconds. Run over it to grab it:
 | Health | green orb | one heart back — at full health it is worth bonus score instead |
 | Rapid fire | amber orb | the gun fires about 2.4x faster for 6 seconds (stacks up to 18s) |
 | Shield | blue orb | absorbs the next hit completely, up to two charges; a bubble wraps the player while it is up |
+| Magnet | violet orb | sucks up **every experience orb on the planet** at once, however far away |
+| Nova | orange orb | hurts every enemy on the planet for two and shoves them away from you |
+| Stasis | teal orb | every enemy moves at 40% speed for six seconds |
+| Satellite | lime orb | lends you a fifth orbiting drone for 15 seconds, on top of the ORBIT tree |
 
-The HUD shows the rapid-fire countdown and the shield charges under the health bar, and the
-centre message tells you what you just picked up. When you are already hurting, the
-spawner leans towards health pickups (70%), otherwise the three kinds are spread evenly.
+The HUD shows the rapid-fire, stasis and drone timers plus the shield charges under the health
+bar, and the centre message tells you what you just picked up. When you are already hurting, the
+spawner leans towards health pickups (45%), otherwise the seven kinds are spread out with a bit
+of extra weight on shields and rapid fire. Pickups also come round quicker with every LUCK level.
 
 Meanwhile the waves ramp up in three ways:
 
@@ -102,8 +110,9 @@ cheap, deterministic, and impossible to fall off.
 | `scripts/chase_camera.gd` | Hovers `distance` above the player along the surface normal and looks down, so the player is always centred. The "up" vector is parallel transported as you travel, which is what stops the view from flipping or spinning when you cross the poles. |
 | `scripts/bullet.gd` | Shots fly along great circles (not straight lines), so they visibly arc over the curvature and can still hit something around the horizon. |
 | `scripts/enemy.gd` | Walks the great circle towards the player, squashes when hit, shrinks away when killed. `set_tier()` gives it the wave's extra health and the elite treatment (bigger, purple, hits harder). |
-| `scripts/pickup.gd` | Collectibles that float above the surface and bob: health, rapid fire, shield and experience. Kinds are one enum value plus a colour, a label and one line in `Game._apply_pickup()`. |
-| `scripts/upgrades.gd` | The three upgrade trees as pure data: colours, per-level bonuses, the milestone perk names/texts and the card dictionaries the HUD renders. |
+| `scripts/pickup.gd` | Collectibles that float above the surface and bob: health, rapid fire, shield, experience, magnet, nova, stasis and satellite. Kinds are one enum value plus a colour, a label and one line in `Game._apply_pickup()`. |
+| `scripts/satellite.gd` | An orbiting gun on a great circle above the surface: it circles the player, spins for show and hands `Game` the heading of the enemy it should shoot. |
+| `scripts/upgrades.gd` | The five upgrade trees as pure data: colours, per-level bonuses, the milestone perk names/texts and the card dictionaries the HUD renders. |
 | `scripts/hud.gd` | Also owns the level-up screen: three cards, keyboard / gamepad / mouse / tap input, hit-testing by card rectangle. |
 | `scripts/game.gd` | The director: frame order, spawning, waves, hit resolution, score, restart. |
 | `scripts/hud.gd` | Score / wave / health bar / messages, built in code so no assets need importing. |
@@ -189,7 +198,10 @@ build than the one it was stamped with — with a `sessionStorage` guard so it c
 * More enemies: several `Enemy` scenes with different `speed`/`health`, plus spawning patterns
   (rings, arcs, waves from one bearing).
 * Feel: screen shake on hit, muzzle flash, hit sparks, a death "pop" particle.
-* More trees: one `Upgrades.Tree` value plus the match arms in `Upgrades` and `Player.grant_upgrade()`.
+* More trees: one `Upgrades.Branch` value plus the match arms in `Upgrades` and `Player.grant_upgrade()`.
+  The level-up deals `Upgrades.CHOICES_PER_LEVEL` of them, so a sixth tree needs no HUD change.
+* More pickups: an enum value in `scripts/pickup.gd` (colour + label) and one arm in
+  `Game._apply_pickup()`.
   The choice screen, the HUD line and the self-test pick it up automatically.
 * Deeper trees: `MILESTONE_EVERY` and `MILESTONE_COUNT` in `scripts/upgrades.gd` control when the
   unique perks land, so a 3-perk tree is a two-line change.

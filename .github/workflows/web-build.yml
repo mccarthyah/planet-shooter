@@ -1,0 +1,117 @@
+name: Web build
+
+# Builds the Godot 4.8 web export and publishes it to GitHub Pages.
+# Pages is configured with build_type "workflow", so the site is served straight
+# from the artifact uploaded here: https://mccarthyah.github.io/planet-shooter/
+
+on:
+  push:
+    branches:
+      - main
+      - arena/02ca1043-planet-shooter
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: 4.8-stable
+
+jobs:
+  build:
+    name: Export web build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot editor
+        id: cache-editor
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-bin
+          key: godot-editor-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Cache web export templates
+        id: cache-templates
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates
+          key: godot-web-templates-${{ env.GODOT_VERSION }}-v1
+
+      - name: Install Godot editor
+        if: steps.cache-editor.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/godot-bin"
+          curl -fsSL --retry 3 -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q -o /tmp/godot.zip -d "$HOME/godot-bin"
+          rm -f /tmp/godot.zip
+          chmod +x "$HOME/godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64"
+
+      - name: Put Godot on PATH
+        run: |
+          set -euo pipefail
+          sudo ln -sf "$HOME/godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
+          godot --headless --version
+
+      - name: Install web export templates
+        if: steps.cache-templates.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          # The official template archive is ~1.35 GB and covers every platform;
+          # tools/install_web_template.sh keeps only the single-threaded web
+          # template (~10 MB), which is what gets cached.
+          curl -fsSL --retry 3 -o /tmp/export_templates.tpz \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          tools/install_web_template.sh /tmp/export_templates.tpz
+          rm -f /tmp/export_templates.tpz
+
+      - name: Import project
+        run: godot --headless --path . --import || true
+
+      - name: Smoke test (headless run)
+        run: |
+          set -o pipefail
+          # 900 frames at a fixed 60 fps = 15 seconds of simulated play. Any
+          # GDScript error is fatal for the build.
+          godot --headless --path . --fixed-fps 60 --quit-after 900 2>&1 | tee /tmp/smoke.log
+          if grep -qE "SCRIPT ERROR|Parse Error|Failed to (load|instantiate)|Cannot open file" /tmp/smoke.log; then
+            echo "::error::Runtime errors detected in the headless run (see log above)"
+            exit 1
+          fi
+          echo "Headless run clean."
+
+      - name: Export web build
+        run: |
+          set -euo pipefail
+          mkdir -p build/web
+          godot --headless --path . --export-release "Web" "$PWD/build/web/index.html"
+          test -f build/web/index.html
+          test -f build/web/index.wasm
+          ls -sh build/web
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

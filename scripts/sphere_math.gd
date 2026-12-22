@@ -62,7 +62,7 @@ static func segment_distance(point: Vector3, from_dir: Vector3, to_dir: Vector3)
 		return minf(p.angle_to(a), p.angle_to(b))
 	normal = normal.normalized()
 	# How far the point sits off the segment's great circle.
-	var off_plane := asinf(clampf(p.dot(normal), -1.0, 1.0))
+	var off_plane: float = asin(clampf(p.dot(normal), -1.0, 1.0))
 	var in_plane := p - normal * p.dot(normal)
 	if in_plane.length_squared() < EPSILON * EPSILON:
 		# Right on the axis: every point of the circle is 90 degrees away.

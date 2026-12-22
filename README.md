@@ -62,18 +62,27 @@ collapsing into a single dot, and elites (the purple variant) can appear in any 
 
 ## Terrain
 
-The planet is not an empty ball: fourteen rock outcrops are scattered across it, each with a
-glowing crystal at the tip so you can pick them out from a distance. They are solid in both
-directions —
+The planet is a **height field**, not a billiard ball. Rolling hills, three mountains and two
+valleys are summed out of smooth Gaussian bumps, and the rendered planet is rebuilt from that
+same field — so the hills you see are exactly the hills everything collides with.
 
-* **Bullets stop on them.** Yours and the enemies' alike, and because the test is against the arc
-  a shot swept rather than the point it landed on, nothing gets through a rock by being fast.
-* **Bodies cannot pass through them.** The player, every enemy archetype and the boss are pushed
-  back out along the rock's edge, which means you slide around a rock instead of sticking to it.
+* **You ride the relief.** The ship, the enemies, the boss, the drones, the pickups and the
+  bullets all sit at `radius + height_at(dir)`. Drive up a hill and the ship climbs it; drop into
+  a valley and the camera follows it down.
+* **Steep ground is impassable.** A step that would climb more than `max_walk_slope` (0.7, about
+  35°) is refused, and the body slides along the contour instead of sticking to the face — so a
+  mountain flank is a wall you skirt, not a bug. Mountain summits are unreachable, which is
+  exactly what makes them read as terrain.
+* **Bullets skim the ground and cliffs stop them.** Shots follow the relief too, so gentle hills
+  never eat them, but a face steeper than `bullet_cliff_slope` stops a shot dead. High ground is
+  real cover, for both sides.
+* **Rocks are props on top of it.** Nine outcrops stand on the terrain (only where the ground is
+  gentle enough to stand next to), each with a glowing crystal tip, and they still block bodies
+  and bullets exactly as before.
 
-The layout is generated from a fixed seed, so it is the same planet every run, and a clear circle
-is always left around your landing spot: you never start a run inside a rock, and nothing spawns
-inside one either — enemies, pickups and bosses are all nudged clear before they appear.
+The layout is generated from a fixed seed, so it is the same planet every run. A gentle circle is
+always kept around your landing spot, and nothing spawns on impassable ground — enemies, pickups,
+experience orbs and bosses are all nudged onto walkable ground before they appear.
 
 ## Bosses
 
@@ -147,7 +156,7 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
-| `scripts/terrain.gd` | The rock outcrops: a seeded layout, meshes built in code, and the two collision queries — `blocks_arc()` for shots and `resolve_move()` / `free_dir()` for bodies and spawns. |
+| `scripts/terrain.gd` | The relief and the props: `height_at()` / `slope_at()` from a sum of Gaussians, the displaced planet mesh, the seeded rock layout, and the collision queries — `resolve_move()` (push out of rocks, refuse or slide on steep ground), `blocks_arc()` and `blocks_bullet_path()` for shots, `free_dir()` for spawns. |
 | `scripts/enemy.gd` | The six archetypes: pursuit, pack behaviour, the charger's windup/dash state machine, and the ranged enemies' hold-at-range-and-strafe behaviours. |
 | `scripts/boss.gd` | The wave boss: hover, radial burst, spiral stream and the charge attack, plus the health the HUD draws. |
 | `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability, power-ups, experience and the upgrade-tree effects. |
@@ -164,8 +173,10 @@ cheap, deterministic, and impossible to fall off.
 | `shaders/starfield.gdshader` | Procedural stars — no sky texture needed. |
 
 Frame order lives in `Game._simulate`: camera → player → drones → enemies and boss → bullets →
-pickups → hits. Every actor is moved and then pushed back out of any rock it walked into
-(`Game._place`), and every shot is tested against the rocks as it flies. The camera must be updated first, because the sticks are camera-relative.
+pickups → hits. Every actor is moved and then resolved against the terrain (`Game._place`): pushed
+out of any rock it walked into, and stopped or slid along the hillside when the climb is too steep.
+Every shot is tested against the rocks and the cliffs as it flies, and every actor's transform is
+lifted onto the ground height under it. The camera must be updated first, because the sticks are camera-relative.
 
 `_process` never simulates directly. It accumulates real time and runs whole `fixed_step` slices
 (60 a second, at most four per frame), so the game behaves the same on a 144 Hz desktop and on a
@@ -181,8 +192,11 @@ All of these are exported, so you can change them in the Inspector or in code:
 * `Game` — planet radius, spawn arc, spawn interval, waves, hit radii, score, the difficulty
   ramp (`waves_per_health_bonus`, `max_enemy_health_bonus`, `elite_chance_per_wave`) and the
   pickup cadence (`pickup_first_delay`, `pickup_interval_*`, `max_pickups`, `pickup_collect_distance`).
-* In `scenes/terrain.tscn` / `scripts/terrain.gd`: `rock_count`, `rock_radius_min/max`,
-  `rock_gap`, `spawn_clearance` and `layout_seed`. Change the seed for a different planet.
+* In `scenes/terrain.tscn` / `scripts/terrain.gd`: the relief (`hill_count`, `mountain_count`,
+  `valley_count` and their heights/widths), passability (`max_walk_slope`, `bullet_cliff_slope`),
+  the props (`rock_count`, `rock_radius_min/max`, `rock_gap`), `spawn_clearance`, `layout_seed`
+  and the mesh resolution (`mesh_columns`, `mesh_rows`). Change the seed for a different planet;
+  raise `max_walk_slope` above the mountains' slope to make everything walkable.
 * `Player` — speed, turn speed, fire rate, health, invulnerability, rapid-fire strength and
   duration, shield charges, regeneration interval, slipstream bonus.
 * `Game` — experience per kill, the spread angle, and the impact-pulse radius and distance.

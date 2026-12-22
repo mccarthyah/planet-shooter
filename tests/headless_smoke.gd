@@ -90,7 +90,8 @@ func _process(delta: float) -> void:
 		var terrain_node := _game.get_node_or_null("Terrain") as Terrain
 		var expected_ground := _game.planet_radius
 		if terrain_node != null:
-			expected_ground += terrain_node.height_at(_player.surface_dir)
+			# The whole hull rests on the ground, not just the point under its centre.
+			expected_ground += terrain_node.resting_height(_player.surface_dir, _player.hull_footprint)
 		_check(
 			"player stands on the ground",
 			absf(_player.global_position.length() - expected_ground) < ATOL

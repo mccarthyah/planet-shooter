@@ -1,0 +1,14 @@
+# Godot 4 import cache / generated files
+.godot/
+*.translation
+
+# Exported builds
+build/
+
+# Downloaded export template archives
+godot_*_web_export_*.zip
+*.tpz
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

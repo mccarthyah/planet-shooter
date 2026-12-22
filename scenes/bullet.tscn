@@ -1,0 +1,21 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/bullet.gd" id="1_bullet"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_shot"]
+size = Vector3(0.13, 0.13, 0.62)
+
+[sub_resource type="StandardMaterial3D" id="Material_shot"]
+albedo_color = Color(0.75, 1, 0.98, 1)
+roughness = 0.1
+emission_enabled = true
+emission = Color(0.35, 0.95, 1, 1)
+emission_energy_multiplier = 2.6
+
+[node name="Bullet" type="Node3D"]
+script = ExtResource("1_bullet")
+
+[node name="Shot" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("BoxMesh_shot")
+material_override = SubResource("Material_shot")

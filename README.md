@@ -1,1 +1,122 @@
-# planet-shooter
+# Planet Shooter
+
+A twin-stick shooter played on the surface of a tiny planet, built with **Godot 4.8**
+(GL Compatibility renderer, so it also exports to the web).
+
+You always see your character in the middle of the screen: the camera hovers above the
+surface and looks straight down, while the planet rotates underneath you. Run around the
+sphere with the left stick, aim with the right stick and the gun fires automatically.
+No terrain yet — just a clean sphere and a swarm of blobs.
+
+```
+                 .  *   .        *        .
+            *          ,---.          *
+                    .-'     '-.
+        *         /     you     \           .
+                 |      (o)      |     *          .
+            *     \             /        *
+                   '-._______.-'
+        .    *          *    .        *
+```
+
+---
+
+## Play it
+
+1. Open the project folder in **Godot 4.8** (`project.godot`).
+2. Press **F5**.
+
+| Action | Gamepad | Keyboard / mouse |
+| --- | --- | --- |
+| Run | Left stick | `WASD` |
+| Aim (fires automatically while aiming) | Right stick | Arrow keys |
+| Aim + fire | — | Point with the mouse, hold **left button** |
+| Restart after game over | **Start** or **A** | `R` or `Enter` |
+
+Enemies spawn just beyond the horizon and walk towards you. Each hit squashes them, three
+hits kill one, ten kills starts the next wave; waves spawn faster and slightly faster
+enemies. Touching an enemy costs one of your five hearts.
+
+---
+
+## How it works
+
+Everything is geometry on a unit sphere — there is no physics body and no terrain. Each
+actor stores a **surface direction** (a unit vector from the planet centre through the
+actor); a world position is simply `surface_dir * planet_radius`. That makes the whole game
+cheap, deterministic, and impossible to fall off.
+
+| Piece | What it does |
+| --- | --- |
+| `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, parallel transport, building the up/forward basis, random bearings. |
+| `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability. |
+| `scripts/chase_camera.gd` | Hovers `distance` above the player along the surface normal and looks down, so the player is always centred. The "up" vector is parallel transported as you travel, which is what stops the view from flipping or spinning when you cross the poles. |
+| `scripts/bullet.gd` | Shots fly along great circles (not straight lines), so they visibly arc over the curvature and can still hit something around the horizon. |
+| `scripts/enemy.gd` | Walks the great circle towards the player, squashes when hit, shrinks away when killed. |
+| `scripts/game.gd` | The director: frame order, spawning, waves, hit resolution, score, restart. |
+| `scripts/hud.gd` | Score / wave / health bar / messages, built in code so no assets need importing. |
+| `scripts/twin_stick_input.gd` | Reads the sticks and (re)creates the input actions at runtime, so the game still works even if the input map is missing. |
+| `shaders/planet.gdshader` | The la/lo grid that makes movement readable (a plain sphere looks static while you run). |
+| `shaders/starfield.gdshader` | Procedural stars — no sky texture needed. |
+
+Frame order lives in `Game._process`: camera → player → enemies → bullets → hits. The camera
+must be updated first, because the sticks are camera-relative.
+
+### Tuning
+
+All of these are exported, so you can change them in the Inspector or in code:
+
+* `Game` — planet radius, spawn arc, spawn interval, waves, hit radii, score.
+* `Player` — speed, turn speed, fire rate, health, invulnerability.
+* `Enemy` — speed, health, contact damage.
+* `ChaseCamera` — height and smoothing.
+* `Bullet` — speed, lifetime, ride height.
+
+The planet radius is the single source of truth: `Game._configure_world()` resizes the planet
+mesh from it, and every actor is told the radius when it spawns.
+
+---
+
+## Exporting the web build
+
+The web export needs the Godot 4.8 **single-threaded** web export template
+(`web_nothreads_release.zip`, i.e. the `godot_4.8_web_export_nothreads_release.zip` archive).
+Single-threaded is the friendly one: no `SharedArrayBuffer`, so no COOP/COEP headers.
+
+```bash
+# once: install the template (pass the zip you downloaded)
+tools/install_web_template.sh ~/Downloads/godot_4.8_web_export_nothreads_release.zip
+
+# build into build/web/
+tools/export_web.sh
+
+# play it at http://localhost:8060
+tools/serve_web.sh
+```
+
+`tools/install_web_template.sh` accepts either the web template zip itself or the full
+`Godot_v4.8-stable_export_templates` archive, and it puts the file in the right place for
+Linux, macOS and Windows. `GODOT=/path/to/godot` overrides the editor binary.
+
+The export preset (`Web`) is already configured in `export_presets.cfg`, with scripts
+exported as plain text (no encryption) so the build keeps working without extra keys.
+
+---
+
+## Where to go next
+
+* Terrain: the actors only care about `surface_dir`, so bumps, ridges or biomes can be added
+  by keeping a height function `h(surface_dir)` and placing things at
+  `surface_dir * (radius + h)`. Nothing else has to change.
+* More enemies: several `Enemy` scenes with different `speed`/`health`, plus spawning patterns
+  (rings, arcs, waves from one bearing).
+* Feel: screen shake on hit, muzzle flash, hit sparks, a death "pop" particle.
+* Progression: waves currently only scale speed and spawn rate — add weapon tiers or upgrades.
+
+## Status
+
+Written against Godot 4.8 (verified: GDScript parses cleanly and the sphere/camera/bullet
+math was checked with an offline simulation — movement stays screen-relative, the camera roll
+stays stable over a full lap including both poles, shots ride the surface and hit, and the
+player stays centred). It has not been run inside the Godot editor from this environment, so
+do open an issue/ask if anything misbehaves on first launch.

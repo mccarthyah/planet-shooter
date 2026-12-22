@@ -1,0 +1,76 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
+[ext_resource type="Script" path="res://scripts/chase_camera.gd" id="2_camera"]
+[ext_resource type="Script" path="res://scripts/hud.gd" id="3_hud"]
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="4_player"]
+[ext_resource type="Shader" path="res://shaders/planet.gdshader" id="5_planet"]
+[ext_resource type="Shader" path="res://shaders/starfield.gdshader" id="6_stars"]
+
+[sub_resource type="Environment" id="Environment_space"]
+background_mode = 1
+background_color = Color(0.008, 0.011, 0.024, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.4, 0.52, 0.72, 1)
+ambient_light_energy = 0.7
+tonemap_mode = 2
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_planet"]
+shader = ExtResource("5_planet")
+
+[sub_resource type="SphereMesh" id="SphereMesh_planet"]
+radius = 30.0
+height = 60.0
+radial_segments = 96
+rings = 48
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_stars"]
+shader = ExtResource("6_stars")
+
+[sub_resource type="SphereMesh" id="SphereMesh_stars"]
+radius = 600.0
+height = 1200.0
+radial_segments = 32
+rings = 16
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_game")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_space")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.829038, 0, -0.559193, -0.44065, 0.615661, -0.653291, 0.344274, 0.788011, 0.510406, 0, 0, 0)
+light_energy = 1.15
+shadow_enabled = false
+
+[node name="Planet" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("SphereMesh_planet")
+material_override = SubResource("ShaderMaterial_planet")
+
+[node name="Starfield" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("SphereMesh_stars")
+material_override = SubResource("ShaderMaterial_stars")
+
+[node name="ChaseCamera" type="Node3D" parent="."]
+script = ExtResource("2_camera")
+
+[node name="Camera3D" type="Camera3D" parent="ChaseCamera"]
+current = true
+fov = 60.0
+near = 0.1
+far = 1200.0
+
+[node name="CameraLight" type="OmniLight3D" parent="ChaseCamera"]
+light_color = Color(0.72, 0.88, 1, 1)
+light_energy = 2.4
+omni_range = 46.0
+
+[node name="Entities" type="Node3D" parent="."]
+
+[node name="Player" parent="Entities" instance=ExtResource("4_player")]
+
+[node name="HUD" type="CanvasLayer" parent="."]
+script = ExtResource("3_hud")

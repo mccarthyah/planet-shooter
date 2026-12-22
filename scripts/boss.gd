@@ -117,7 +117,13 @@ var terrain: Terrain = null
 func ground_height() -> float:
 	if terrain == null:
 		return 0.0
-	return terrain.height_at(surface_dir)
+	return terrain.resting_height(surface_dir, hull_radius())
+
+
+## How far the boss reaches past its centre, for terrain clearance.
+func hull_radius() -> float:
+	return body_radius * 0.8
+
 
 ## Drops the boss at [param dir] without running its attacks - used by [Game]
 ## after terrain has pushed it out of a rock.

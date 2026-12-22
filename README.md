@@ -66,13 +66,22 @@ The planet is a **height field**, not a billiard ball. Rolling hills, three moun
 valleys are summed out of smooth Gaussian bumps, and the rendered planet is rebuilt from that
 same field — so the hills you see are exactly the hills everything collides with.
 
-* **You ride the relief.** The ship, the enemies, the boss, the drones, the pickups and the
-  bullets all sit at `radius + height_at(dir)`. Drive up a hill and the ship climbs it; drop into
-  a valley and the camera follows it down.
-* **Steep ground is impassable.** A step that would climb more than `max_walk_slope` (0.7, about
-  35°) is refused, and the body slides along the contour instead of sticking to the face — so a
-  mountain flank is a wall you skirt, not a bug. Mountain summits are unreachable, which is
-  exactly what makes them read as terrain.
+* **You ride the relief — with the whole hull.** Bodies do not sit at `radius + height_at(dir)`
+  (the height under a single point); they sit on `radius + resting_height(dir, footprint)`, the
+  highest ground anywhere under them, plus a little clearance. A hull is not a point: on a
+  mountainside its uphill wing and its nose are inside the slope long before its centre is, which
+  is what makes a model clip into terrain. Sampling the ground under the whole footprint — a ring
+  of bearings, two rings for the inner ground, spaced by `hull_sample_spacing` — means nothing is
+  ever buried: the ship is lifted onto the shoulders of the hill it is crossing. The hull also
+  tilts onto the slope (`tilt_amount`, capped by `max_tilt_degrees` and smoothed by `tilt_speed`),
+  so it lies along the hillside instead of cutting into it. Drive up a hill and the ship climbs
+  it; drop into a valley and the camera follows it down.
+* **Steep ground is impassable — measured on the hull, not the centre.** A step that would climb
+  more than `max_walk_slope` (0.7, about 35°) is refused, and the body slides along the contour
+  instead of sticking to the face, so a mountain flank is a wall you skirt. The climb is measured
+  between the hull's resting heights, which is why the ship stops at the *foot* of a mountain with
+  its nose just touching the slope rather than half a metre inside it. Mountain summits are
+  unreachable, which is exactly what makes them read as terrain.
 * **Bullets skim the ground and cliffs stop them.** Shots follow the relief too, so gentle hills
   never eat them, but a face steeper than `bullet_cliff_slope` stops a shot dead. High ground is
   real cover, for both sides.
@@ -176,7 +185,7 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
-| `scripts/terrain.gd` | The relief and the props: `height_at()` / `slope_at()` from a sum of Gaussians, the displaced planet mesh, the seeded rock layout, and the collision queries — `resolve_move()` (push out of rocks, refuse or slide on steep ground), `blocks_arc()` and `blocks_bullet_path()` for shots, `free_dir()` for spawns. |
+| `scripts/terrain.gd` | The relief and the props: `height_at()` / `slope_at()` from a sum of Gaussians, the displaced planet mesh, the seeded rock layout, and the collision queries — `support_height()` / `resting_height()` (the ground under a whole hull, not a point), `resolve_move()` (push out of rocks, refuse or slide on steep ground, judged on the hull), `blocks_arc()` and `blocks_bullet_path()` for shots, `free_dir()` for spawns. |
 | `scripts/enemy.gd` | The six archetypes: pursuit, pack behaviour, the charger's windup/dash state machine, and the ranged enemies' hold-at-range-and-strafe behaviours. |
 | `scripts/boss.gd` | The wave boss: hover, radial burst, spiral stream and the charge attack, plus the health the HUD draws. |
 | `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability, power-ups, experience and the upgrade-tree effects. |
@@ -197,7 +206,8 @@ Frame order lives in `Game._simulate`: camera → player → drones → enemies 
 pickups → hits. Every actor is moved and then resolved against the terrain (`Game._place`): pushed
 out of any rock it walked into, and stopped or slid along the hillside when the climb is too steep.
 Every shot is tested against the rocks and the cliffs as it flies, and every actor's transform is
-lifted onto the ground height under it. The camera must be updated first, because the sticks are camera-relative.
+lifted onto the highest ground under its whole footprint (`Terrain.resting_height`), so no part of
+a model can end up inside the relief. The camera must be updated first, because the sticks are camera-relative.
 
 `_process` never simulates directly. It accumulates real time and runs whole `fixed_step` slices
 (60 a second, at most four per frame), so the game behaves the same on a 144 Hz desktop and on a
@@ -215,11 +225,14 @@ All of these are exported, so you can change them in the Inspector or in code:
   pickup cadence (`pickup_first_delay`, `pickup_interval_*`, `max_pickups`, `pickup_collect_distance`).
 * In `scenes/terrain.tscn` / `scripts/terrain.gd`: the relief (`hill_count`, `mountain_count`,
   `valley_count` and their heights/widths), passability (`max_walk_slope`, `bullet_cliff_slope`),
-  the props (`rock_count`, `rock_radius_min/max`, `rock_gap`), `spawn_clearance`, `layout_seed`
+  the props (`rock_count`, `rock_radius_min/max`, `rock_gap`), hull clearance
+  (`hull_sample_spacing`, `hull_max_samples`, `hull_clearance`), `spawn_clearance`, `layout_seed`
   and the mesh resolution (`mesh_columns`, `mesh_rows`). Change the seed for a different planet;
   raise `max_walk_slope` above the mountains' slope to make everything walkable.
 * `Player` — speed, turn speed, fire rate, health, invulnerability, rapid-fire strength and
-  duration, shield charges, regeneration interval, slipstream bonus.
+  duration, shield charges, regeneration interval, slipstream bonus, and how big the ship is on
+  the ground (`body_radius` for pushing out of rocks, `hull_footprint` for terrain clearance) plus
+  how much it tilts onto a slope (`tilt_amount`, `max_tilt_degrees`, `tilt_speed`).
 * `Game` — experience per kill, the spread angle, and the impact-pulse radius and distance.
 * `Enemy` — speed, health, contact damage, elite size and elite speed penalty.
 * `ChaseCamera` — height and smoothing.

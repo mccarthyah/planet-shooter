@@ -150,7 +150,13 @@ var terrain: Terrain = null
 func ground_height() -> float:
 	if terrain == null:
 		return 0.0
-	return terrain.height_at(surface_dir)
+	return terrain.resting_height(surface_dir, hull_radius())
+
+
+## How far the pickup reaches past its centre, for terrain clearance.
+func hull_radius() -> float:
+	return 0.45 * _size
+
 
 ## Re-seats the pickup after [Game] has slid it along the surface (the MAGNETIZE
 ## perk pulls experience orbs towards the player).

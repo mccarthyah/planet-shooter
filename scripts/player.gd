@@ -48,6 +48,19 @@ signal died()
 @export var satellite_pickup_seconds: float = 15.0
 ## How wide the ship is on the surface, used when terrain pushes it out of a rock.
 @export var body_radius: float = 0.55
+## How far the hull reaches past its centre, used to measure the ground under the
+## whole ship. The nose (-Z) reaches about a unit forward, further than the wings
+## reach sideways, so this is deliberately bigger than [member body_radius]: on a
+## mountainside that nose is what ends up inside the terrain.
+@export var hull_footprint: float = 1.0
+## How much of the local slope the hull tilts onto, so it lies along the hillside
+## instead of cutting into it (0 keeps the ship flat to the planet's radial).
+@export var tilt_amount: float = 0.75
+## Steepest pitch the ship will tilt to, in degrees. Keeps the model from looking
+## toppled when it crosses something sharp.
+@export var max_tilt_degrees: float = 18.0
+## How quickly the hull settles onto a slope. Purely visual, so it is smoothed.
+@export var tilt_speed: float = 12.0
 
 ## Where the player sits on the planet (unit vector, planet centre -> player).
 var surface_dir: Vector3 = Vector3.UP
@@ -89,6 +102,9 @@ var _invulnerability: float = 0.0
 var _move_heading: Vector3 = Vector3.ZERO
 var _blink_timer: float = 0.0
 var _death_tween: Tween
+## Hull orientation, kept between frames so the tilt can be smoothed.
+var _orientation: Basis = Basis.IDENTITY
+var _orientation_set: bool = false
 
 ## Levels bought in each [Upgrades] tree.
 var _guns_level: int = 0
@@ -207,7 +223,7 @@ func step(delta: float) -> void:
 	if target != Vector3.ZERO:
 		_face(target, delta)
 
-	_apply_transform()
+	_apply_transform(delta)
 
 	if wants_fire and _fire_cooldown <= 0.0:
 		_fire()
@@ -220,10 +236,21 @@ var terrain: Terrain = null
 
 ## Ground height under the actor right now (0 when no terrain is attached, which
 ## is what the unit tests use when they place an actor by hand).
+##
+## This is the height the whole hull rests on - the highest ground under its
+## footprint, not the ground under its centre - so driving up a hillside lifts the
+## ship onto it and no part of the model sinks into the slope.
 func ground_height() -> float:
 	if terrain == null:
 		return 0.0
-	return terrain.height_at(surface_dir)
+	return terrain.resting_height(surface_dir, hull_footprint)
+
+
+## The radius the terrain has to be clear under for this body. [Game] passes it to
+## [method Terrain.resolve_move] so the ship stops at a wall before its nose is
+## buried in it.
+func hull_radius() -> float:
+	return hull_footprint
 
 ## Drops the ship at [param dir] without moving it under its own power - used by
 ## [Game] after terrain has pushed it out of a rock.
@@ -478,9 +505,33 @@ func _face(target: Vector3, delta: float) -> void:
 	facing = SphereMath.project_tangent(facing.rotated(surface_dir, step_angle), surface_dir).normalized()
 
 
-func _apply_transform() -> void:
+func _apply_transform(delta: float = 0.0) -> void:
 	var ground := surface_dir * (radius + ground_height())
-	global_transform = Transform3D(SphereMath.orient(surface_dir, facing), ground)
+	var wanted := SphereMath.orient(_hull_up(), facing)
+	if delta > 0.0 and _orientation_set:
+		# Settle onto the hillside rather than snapping, so bumps do not shake the
+		# ship (and with it the camera) around.
+		_orientation = _orientation.slerp(wanted, clampf(delta * tilt_speed, 0.0, 1.0))
+		if _orientation.determinant() < 0.0 or _orientation.y.length_squared() < 0.5:
+			_orientation = wanted
+		else:
+			_orientation = _orientation.orthonormalized()
+	else:
+		_orientation = wanted
+		_orientation_set = true
+	global_transform = Transform3D(_orientation, ground)
+
+
+## The direction the hull points "up": the radial, tipped into the slope so the ship
+## lies along the hillside it is standing on.
+func _hull_up() -> Vector3:
+	if terrain == null or tilt_amount <= 0.0:
+		return surface_dir
+	var offset := SphereMath.project_tangent(terrain.surface_normal(surface_dir), surface_dir)
+	var limit := tan(deg_to_rad(clampf(max_tilt_degrees, 0.0, 60.0)))
+	if offset.length() > limit:
+		offset = offset.normalized() * limit
+	return (surface_dir + offset * clampf(tilt_amount, 0.0, 1.0)).normalized()
 
 
 func _fire() -> void:

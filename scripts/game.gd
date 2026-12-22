@@ -211,7 +211,7 @@ func _simulate(delta: float) -> void:
 	_camera_rig.follow(_player.global_position, _player.surface_dir, delta)
 	var player_from := _player.surface_dir
 	_player.step(delta)
-	_place(_player, player_from, _player.surface_dir, _player.body_radius)
+	_place(_player, player_from, _player.surface_dir, _player.body_radius, _player.hull_footprint)
 	_sync_satellites()
 	_step_enemies(enemy_clock)
 	_step_boss(enemy_clock)
@@ -338,7 +338,7 @@ func _step_enemies(delta: float) -> void:
 			continue
 		var from_dir := enemy.surface_dir
 		enemy.step(delta, _player.surface_dir, enemy.separation)
-		_place(enemy, from_dir, enemy.surface_dir, enemy.body_radius)
+		_place(enemy, from_dir, enemy.surface_dir, enemy.body_radius, enemy.hull_radius())
 		if enemy.wants_to_fire():
 			var aim := SphereMath.project_tangent(_player.surface_dir - enemy.surface_dir, enemy.surface_dir)
 			if aim.length_squared() > 0.000001:
@@ -380,7 +380,7 @@ func _step_boss(delta: float) -> void:
 		return
 	var boss_from := _boss.surface_dir
 	_boss.step(delta, _player.surface_dir)
-	_place(_boss, boss_from, _boss.surface_dir, _boss.body_radius)
+	_place(_boss, boss_from, _boss.surface_dir, _boss.body_radius, _boss.hull_radius())
 	for heading in _boss.take_shots():
 		_fire_enemy_shot(_boss.surface_dir, heading)
 
@@ -409,10 +409,14 @@ func _block_on_terrain(bullet: Bullet) -> void:
 		bullet.alive = false
 
 
-## Terrain resolution for one actor: if the move would put the body inside a rock,
-## slide it around the rock instead (see [method Terrain.resolve_move]).
-func _place(actor: Node3D, from_dir: Vector3, to_dir: Vector3, body_radius: float) -> void:
-	var resolved := _terrain.resolve_move(from_dir, to_dir, body_radius)
+## Terrain resolution for one actor: if the move would put the body inside a rock
+## or drive its nose into a rock face, slide it around instead of through (see
+## [method Terrain.resolve_move]). [param footprint] is how far the actor's hull
+## reaches past its centre, so a wall is caught before the model is buried in it.
+func _place(
+	actor: Node3D, from_dir: Vector3, to_dir: Vector3, body_radius: float, footprint: float = 0.0
+) -> void:
+	var resolved := _terrain.resolve_move(from_dir, to_dir, body_radius, footprint)
 	if resolved.is_equal_approx(to_dir):
 		return
 	actor.call("place", resolved)

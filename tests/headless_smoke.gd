@@ -667,6 +667,7 @@ func _terrain_checks() -> void:
 	_check("every rock sits on the surface with a real radius", all_placed)
 	_check("the landing circle is kept clear", not terrain.overlaps(Vector3.UP, terrain.spawn_clearance))
 	_relief_checks(terrain)
+	_hull_checks(terrain)
 	_check("the player starts outside every rock", not terrain.overlaps(Vector3.UP, _player.body_radius))
 
 	if rocks.is_empty():
@@ -758,8 +759,11 @@ func _relief_checks(terrain: Terrain) -> void:
 		_player.global_position.length() > _game.planet_radius + 1.0
 	)
 	_check(
-		"the ship sits exactly on the terrain",
-		absf(_player.global_position.length() - (_game.planet_radius + terrain.height_at(high_dir))) < ATOL
+		"the ship rests on the highest ground under its hull",
+		absf(
+			_player.global_position.length()
+			- (_game.planet_radius + terrain.resting_height(high_dir, _player.hull_footprint))
+		) < ATOL
 	)
 	_player.reset(Vector3.UP, _game.planet_radius)
 
@@ -815,6 +819,128 @@ func _relief_checks(terrain: Terrain) -> void:
 			and rock_mesh.material_override is ShaderMaterial
 			and (rock_mesh.material_override as ShaderMaterial).shader != null
 		)
+
+
+## The hull, not the centre: on a mountainside the ground under the nose is higher
+## than the ground under the middle, and a body placed by its centre has that nose
+## buried in the rock. These checks are the anti-clipping guarantee - and they ask
+## the same question the player would: does any part of the ship end up inside a
+## hill?
+func _hull_checks(terrain: Terrain) -> void:
+	var footprint := _player.hull_footprint
+	_check("the hull is wider than its centre", footprint > _player.body_radius)
+
+	# Ground under the hull is never lower than the ground under its centre.
+	var support_holds := true
+	var steepest_walkable := 0.0
+	var sloped_dir := Vector3.UP
+	var summit := -1000.0
+	var summit_dir := Vector3.UP
+	for i in range(360):
+		var dir := _sample_dir(i, 360)
+		if terrain.support_height(dir, footprint) + 0.0001 < terrain.height_at(dir):
+			support_holds = false
+		var height := terrain.height_at(dir)
+		if height > summit:
+			summit = height
+			summit_dir = dir
+		var slope := terrain.slope_at(dir)
+		if slope > steepest_walkable and slope <= terrain.max_walk_slope:
+			steepest_walkable = slope
+			sloped_dir = dir
+	_check("the hull height never drops below the centre height", support_holds)
+
+	# On a slope the footprint really does reach higher ground - otherwise this whole
+	# mechanism would be measuring nothing.
+	_check(
+		"a hillside raises the hull above its centre",
+		terrain.support_height(sloped_dir, footprint) > terrain.height_at(sloped_dir) + 0.05
+	)
+
+	# Park the ship on the steepest ground it is allowed to drive on, and probe with a
+	# much denser ring than the terrain itself samples: nothing under the hull is above
+	# the belly the ship rests on.
+	_player.place(sloped_dir)
+	_check(
+		"no ground pokes through the parked hull",
+		_belly_clearance(terrain, sloped_dir, footprint, 3, 24) >= 0.0
+	)
+	# ...and it is not levitating either: on the gentlest ground the gap stays tiny.
+	_player.place(Vector3.UP)
+	_check(
+		"the hull does not hover on flat ground",
+		terrain.resting_height(Vector3.UP, footprint) - terrain.height_at(Vector3.UP) < 0.3
+	)
+
+	# The hull tilts onto the hillside, which is what makes the ride look planted
+	# rather than like a model skating over the ground.
+	_player.place(sloped_dir)
+	_check(
+		"the ship tilts onto the slope it is parked on",
+		_player.global_transform.basis.y.angle_to(sloped_dir) > 0.02
+	)
+
+	# Drive straight at the planet's highest point. Two things have to hold the whole
+	# way in: the ship never gets its hull inside the ground, and it is stopped before
+	# the summit instead of being carried up a face by its own clearance.
+	_check("the planet has a summit to drive at", summit > 2.0)
+	var bearing := SphereMath.tangent_hint(summit_dir)
+	var start := SphereMath.advance_dir(summit_dir, bearing, 9.0 / _game.planet_radius)
+	var pos := start
+	var worst_clearance := 1000.0
+	var travelled := 0.0
+	for i in range(100):
+		var towards := SphereMath.project_tangent(summit_dir - pos, pos)
+		if towards.length_squared() < 0.000001:
+			break
+		var next := SphereMath.advance_dir(pos, towards.normalized(), 0.16 / _game.planet_radius)
+		var resolved := terrain.resolve_move(pos, next, _player.body_radius, footprint)
+		_player.place(resolved)
+		# Probed every step on a ring that is denser than the hull's own sampling; the
+		# tolerance is a hair under half the model's clearance, because two bearings
+		# can still straddle a ridge.
+		worst_clearance = minf(worst_clearance, _belly_clearance(terrain, resolved, footprint, 1, 16))
+		travelled += pos.angle_to(resolved) * _game.planet_radius
+		pos = resolved
+	_check(
+		"driving into a mountain never buries the hull",
+		worst_clearance >= -0.05 and _belly_clearance(terrain, pos, footprint, 3, 24) >= -0.05
+	)
+	_check(
+		"the ship is stopped at the mountain instead of climbing it",
+		pos.angle_to(summit_dir) * _game.planet_radius > 0.5
+	)
+	_check("the ship still travels on the way there", travelled > 0.5)
+
+	# The same clearance applies to everything else that stands on the terrain.
+	var enemy := _spawn_test_enemy(Enemy.Kind.GRUNT, sloped_dir)
+	enemy.terrain = terrain
+	enemy.place(sloped_dir)
+	_check(
+		"enemies clear the ground under their whole body",
+		_belly_clearance(terrain, sloped_dir, enemy.hull_radius(), 2, 12) >= 0.0
+	)
+	_clear_enemies()
+	_player.reset(Vector3.UP, _game.planet_radius)
+
+
+## How far the lowest part of a hull resting at [param dir] sits above the ground
+## under it, measured on a denser ring than the terrain samples itself. Negative
+## means ground is poking through the model.
+func _belly_clearance(terrain: Terrain, dir: Vector3, footprint: float, rings: int, per_ring: int) -> float:
+	var belly := terrain.resting_height(dir, footprint)
+	var worst := 1000.0
+	var reach := footprint / _game.planet_radius
+	var lateral := SphereMath.tangent_hint(dir)
+	var forward := dir.cross(lateral).normalized()
+	for ring in rings:
+		# Rings run from the rim inwards, so one ring still means the whole hull.
+		var span := reach * (1.0 - 0.33 * float(ring))
+		for i in range(per_ring):
+			var phi := TAU * float(i) / float(per_ring)
+			var bearing := lateral * cos(phi) + forward * sin(phi)
+			worst = minf(worst, belly - terrain.height_at(SphereMath.advance_dir(dir, bearing, span)))
+	return worst
 
 
 ## Deterministic points on the sphere (Fibonacci lattice) for sampling the relief.

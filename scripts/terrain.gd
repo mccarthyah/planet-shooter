@@ -72,6 +72,15 @@ const CRYSTAL_EMISSION: Color = Color(0.3, 0.85, 1.0, 1.0)
 @export var rock_radius_min: float = 1.4
 @export var rock_radius_max: float = 2.8
 @export var rock_gap: float = 3.0
+## --- hull clearance ---------------------------------------------------------
+## Spacing between the bearings sampled around a hull, in world units: the wider
+## the hull, the more samples it gets.
+@export var hull_sample_spacing: float = 0.45
+## Ceiling on those bearings, so a very wide hull cannot get expensive.
+@export var hull_max_samples: int = 20
+## How far the belly of a hull floats above the highest ground under it, in world
+## units, so the model never grazes the relief triangles.
+@export var hull_clearance: float = 0.15
 ## Radius of the gentle circle kept around the player's spawn point.
 @export var spawn_clearance: float = 8.0
 @export var layout_seed: int = 20261222
@@ -144,22 +153,61 @@ func surface_normal(dir: Vector3) -> Vector3:
 	return (dir - gradient_at(dir)).normalized()
 
 
+## Highest ground anywhere under a hull of radius [param footprint] centred on
+## [param dir].
+##
+## A body is not a point: on a mountainside the uphill wing is half a metre into
+## the slope while the centre is still clear, and the nose of the ship reaches
+## further than its wings do. Measuring only [method height_at] buries that half of
+## the model in the rock, so everything that sits on the terrain asks for the
+## ground under its whole footprint instead. The two rings are offset by half a
+## step so a bump cannot hide between the bearings of one of them.
+func support_height(dir: Vector3, footprint: float = 0.0) -> float:
+	var top := height_at(dir)
+	if footprint <= 0.01:
+		return top
+	var reach := footprint / maxf(radius, 1.0)
+	var lateral := SphereMath.tangent_hint(dir)
+	var forward := dir.cross(lateral).normalized()
+	var samples := clampi(
+		ceili(TAU * footprint / maxf(hull_sample_spacing, 0.05)), 4, maxi(hull_max_samples, 4)
+	)
+	var inner := maxi(int(float(samples) * 0.5), 3)
+	for i in samples:
+		var phi := TAU * float(i) / float(samples)
+		top = maxf(top, height_at(SphereMath.advance_dir(dir, lateral * cos(phi) + forward * sin(phi), reach)))
+	for i in inner:
+		var phi := TAU * (float(i) + 0.5) / float(inner)
+		top = maxf(
+			top,
+			height_at(SphereMath.advance_dir(dir, lateral * cos(phi) + forward * sin(phi), reach * 0.55))
+		)
+	return top
+
+
+## Where a hull of radius [param footprint] rests: the highest ground under it,
+## plus a hair of clearance. This is what an actor's transform is lifted onto, so
+## no part of the model ever ends up below the ground it is standing on.
+func resting_height(dir: Vector3, footprint: float = 0.0) -> float:
+	return support_height(dir, footprint) + hull_clearance
+
+
 # --- movement ----------------------------------------------------------------
 
 ## Moves a body from [param from_dir] towards [param to_dir], and returns where it
 ## actually ends up: pushed out of any rock it would have entered, and stopped or
 ## slid along the contour when the ground ahead is too steep to climb.
-func resolve_move(from_dir: Vector3, to_dir: Vector3, body_radius: float = 0.0) -> Vector3:
+func resolve_move(from_dir: Vector3, to_dir: Vector3, body_radius: float = 0.0, footprint: float = 0.0) -> Vector3:
 	var target := to_dir
 	if overlaps(target, body_radius):
 		target = free_dir(target, body_radius)
 		if overlaps(target, maxf(body_radius - 0.05, 0.0)):
 			return from_dir
-	if not too_steep_between(from_dir, target):
+	if not too_steep_between(from_dir, target, footprint):
 		return target
 	# Too steep: try to walk along the hillside instead of into it.
 	var slid := _slide_along(from_dir, target)
-	if slid != Vector3.ZERO and not too_steep_between(from_dir, slid):
+	if slid != Vector3.ZERO and not too_steep_between(from_dir, slid, footprint):
 		return slid
 	return from_dir
 
@@ -167,15 +215,25 @@ func resolve_move(from_dir: Vector3, to_dir: Vector3, body_radius: float = 0.0) 
 ## True when walking from [param from_dir] to [param to_dir] means climbing
 ## something steeper than [member max_walk_slope] - either the climb itself or the
 ## steepest ground the path crosses halfway.
-func too_steep_between(from_dir: Vector3, to_dir: Vector3) -> bool:
+##
+## With a [param footprint] this is asked of the whole hull instead of its centre:
+## the hull's height is the highest ground under all of it, so the ship is refused
+## as soon as any part of it would have to climb a face - the nose included, which
+## reaches further forward than the centre-only test can see. That is what stops the
+## ship at the foot of a mountain instead of half a metre inside it.
+func too_steep_between(from_dir: Vector3, to_dir: Vector3, footprint: float = 0.0) -> bool:
 	var run := from_dir.angle_to(to_dir) * radius
 	if run <= 0.0001:
 		return false
-	var rise := height_at(to_dir) - height_at(from_dir)
+	var rise := support_height(to_dir, footprint) - support_height(from_dir, footprint)
 	if rise / run > max_walk_slope:
 		return true
+	if footprint > 0.01:
+		# The footprint already samples the ground well past the centre, all the way
+		# round the hull, so there is nothing left for a halfway sample to catch.
+		return false
 	var middle := (from_dir + to_dir).normalized()
-	var half := (height_at(middle) - height_at(from_dir)) / (run * 0.5)
+	var half := (support_height(middle, footprint) - support_height(from_dir, footprint)) / (run * 0.5)
 	return half > max_walk_slope
 
 

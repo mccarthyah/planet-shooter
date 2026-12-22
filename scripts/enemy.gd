@@ -206,7 +206,14 @@ var terrain: Terrain = null
 func ground_height() -> float:
 	if terrain == null:
 		return 0.0
-	return terrain.height_at(surface_dir)
+	return terrain.resting_height(surface_dir, hull_radius())
+
+
+## How far the body reaches past its centre: the ground has to be clear under all
+## of it, or the downhill/growing part of the model clips into a hillside.
+func hull_radius() -> float:
+	return body_radius
+
 
 ## Drops the body at [param dir] without moving it along its own heading - used
 ## by [Game] after terrain has pushed it out of a rock.

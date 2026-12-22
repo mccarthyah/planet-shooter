@@ -34,6 +34,8 @@ var _size: float = 1.0
 var _flash: float = 0.0
 var _squash: float = 1.0
 
+@onready var _body: MeshInstance3D = $Body
+
 
 ## Places the enemy on the planet and lets the wave scale its speed.
 func setup(spawn_dir: Vector3, planet_radius: float, speed_multiplier: float) -> void:

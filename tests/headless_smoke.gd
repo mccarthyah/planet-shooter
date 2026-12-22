@@ -996,7 +996,8 @@ func _arsenal_checks(terrain: Terrain) -> void:
 
 	# --- what each weapon actually fires ------------------------------------
 	_player.unlock_weapon(Weapons.Id.MORTAR)
-	_player.unlock_weapon(Weapons.Id.RAILGUN)
+	# The railgun was found earlier, so this is the equip path, not the unlock one.
+	_check("a found weapon can be put back in hand", _player.equip_weapon(Weapons.Id.RAILGUN))
 	_clear_bullets()
 	_game.call("_on_player_fired", SphereMath.tangent_hint(_player.surface_dir))
 	var rail: Bullet = null

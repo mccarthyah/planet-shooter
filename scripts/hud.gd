@@ -314,7 +314,8 @@ func _build_choice_screen(parent: Control) -> void:
 	_choice_hint.text = "1 / 2 / 3  -  arrows + Enter  -  or tap a card"
 	_choice_root.add_child(_choice_hint)
 
-	for i in range(Upgrades.all_trees().size()):
+	# One panel per card a level-up deals; the extra trees reuse the same slots.
+	for i in range(Upgrades.CHOICES_PER_LEVEL):
 		var panel := ColorRect.new()
 		panel.color = Color(0.04, 0.07, 0.12, 0.96)
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE

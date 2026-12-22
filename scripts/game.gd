@@ -558,11 +558,19 @@ func _queue_level_ups(count: int) -> void:
 		_begin_choice()
 
 
-## Draws one card per tree, so the player can always specialise or spread out.
+## Deals [constant Upgrades.CHOICES_PER_LEVEL] distinct trees, shuffled, so the
+## player can specialise or spread out and no two level-ups look the same.
 func _roll_choices() -> Array[Dictionary]:
+	var pool := Upgrades.all_branches()
+	for i in range(pool.size() - 1, 0, -1):
+		var j := _rng.randi_range(0, i)
+		var swap: int = pool[i]
+		pool[i] = pool[j]
+		pool[j] = swap
 	var cards: Array[Dictionary] = []
-	for tree in Upgrades.all_trees():
-		cards.append(Upgrades.card(tree, _player.tree_level(tree) + 1))
+	for i in range(mini(Upgrades.CHOICES_PER_LEVEL, pool.size())):
+		var branch: int = pool[i]
+		cards.append(Upgrades.card(branch, _player.tree_level(branch) + 1))
 	return cards
 
 

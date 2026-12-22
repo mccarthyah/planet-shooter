@@ -382,7 +382,7 @@ func _process(delta: float) -> void:
 		for i in range(3):
 			var foe := ENEMY_SCENE.instantiate() as Enemy
 			_game.get_node("Entities").add_child(foe)
-			foe.setup(_far_dir(), _game.planet_radius)
+			foe.setup(_far_dir(), _game.planet_radius, 1.0)
 			enemies.append(foe)
 		_check("NOVA reports every enemy it hit", int(_game.call("_detonate_nova")) == 3)
 		for spent in enemies:

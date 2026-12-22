@@ -105,7 +105,7 @@ jobs:
           ls -sh build/web
 
       - name: Report self-test log on failure
-        if: always()   # TEMP: always, to inspect the output once
+        if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

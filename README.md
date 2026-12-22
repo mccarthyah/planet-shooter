@@ -23,8 +23,10 @@ No terrain yet — just a clean sphere and a swarm of blobs.
 
 ## Play it
 
-1. Open the project folder in **Godot 4.8** (`project.godot`).
-2. Press **F5**.
+**In a browser:** <https://mccarthyah.github.io/planet-shooter/> (rebuilt and published by CI on
+every push).
+
+**In the editor:** open the project folder in **Godot 4.8** (`project.godot`) and press **F5**.
 
 | Action | Gamepad | Keyboard / mouse |
 | --- | --- | --- |
@@ -125,6 +127,9 @@ exported as plain text (no encryption) so the build keeps working without extra 
   enemies spawn, bullets connect, damage and invulnerability behave). Run it locally with
   `godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn`,
 * exports the `Web` preset and publishes it to GitHub Pages.
+
+If the self-test fails, the tail of its log is also posted as a commit comment, and the export /
+deploy steps are skipped so a broken build never replaces the live site.
 
 ## Status
 

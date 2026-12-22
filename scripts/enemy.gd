@@ -14,13 +14,23 @@ extends Node3D
 @export var contact_damage: int = 1
 ## Seconds the squashed "I got hit" scale pop lasts.
 @export var hit_flash_time: float = 0.12
+## Size multiplier of an elite, relative to a normal enemy.
+@export var elite_size: float = 1.32
+## Elites are a little slower than their wave's grunts.
+@export var elite_speed_scale: float = 0.92
+
+const ELITE_ALBEDO: Color = Color(0.72, 0.34, 0.95, 1.0)
+const ELITE_EMISSION: Color = Color(0.55, 0.18, 0.9, 1.0)
 
 var surface_dir: Vector3 = Vector3.UP
 var heading: Vector3 = Vector3.FORWARD
 var radius: float = 30.0
 var health: int = 3
+## True for the big purple ones that only start showing up from wave 2 on.
+var elite: bool = false
 
 var _dying: bool = false
+var _size: float = 1.0
 var _flash: float = 0.0
 var _squash: float = 1.0
 
@@ -33,6 +43,24 @@ func setup(spawn_dir: Vector3, planet_radius: float, speed_multiplier: float) ->
 	speed = maxf(0.5, speed * speed_multiplier)
 	heading = SphereMath.tangent_hint(surface_dir)
 	_apply_transform()
+
+
+## Applies the wave's difficulty tier. Call it after [method setup]: the tier
+## adds to whatever the wave multiplier already did to speed and health.
+func set_tier(extra_health: int, make_elite: bool) -> void:
+	max_health += maxi(extra_health, 0)
+	health = max_health
+	elite = make_elite
+	if not make_elite:
+		return
+	contact_damage += 1
+	speed *= elite_speed_scale
+	_size = maxf(elite_size, 1.0)
+	_apply_elite_look()
+
+
+func is_elite() -> bool:
+	return elite
 
 
 ## Walks one frame towards [param target_dir] (the player's surface direction).
@@ -82,6 +110,17 @@ func _die() -> void:
 	tween.tween_callback(queue_free)
 
 
+func _apply_elite_look() -> void:
+	if _body == null:
+		return
+	var material := _body.material_override as StandardMaterial3D
+	if material == null:
+		return
+	material.albedo_color = ELITE_ALBEDO
+	material.emission = ELITE_EMISSION
+	material.emission_energy_multiplier = 1.0
+
+
 func _update_flash(delta: float) -> void:
 	if _flash <= 0.0:
 		_squash = 1.0
@@ -93,5 +132,5 @@ func _update_flash(delta: float) -> void:
 func _apply_transform() -> void:
 	# The squash is baked into the basis: the node's own scale is reserved for the
 	# death tween, so the two never fight over it.
-	var orientation := SphereMath.orient(surface_dir, heading).scaled(Vector3.ONE * _squash)
+	var orientation := SphereMath.orient(surface_dir, heading).scaled(Vector3.ONE * (_squash * _size))
 	global_transform = Transform3D(orientation, surface_dir * radius)

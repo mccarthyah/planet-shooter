@@ -41,8 +41,32 @@ a fixed pad. The sticks are read in `scripts/touch_sticks.gd` and merged with th
 gamepad actions by `TwinStickInput`, which means all three input methods stay live at once.
 
 Enemies spawn just beyond the horizon and walk towards you. Each hit squashes them, three
-hits kill one, ten kills starts the next wave; waves spawn faster and slightly faster
-enemies. Touching an enemy costs one of your five hearts.
+hits kill a fresh one, twelve kills starts the next wave. Touching an enemy costs one of your
+five hearts.
+
+## Power-ups and difficulty
+
+Every 7-12 seconds a pickup pops out of the planet a short run away and floats there for ~18
+seconds. Run over it to grab it:
+
+| Pickup | Look | Effect |
+| --- | --- | --- |
+| Health | green orb | one heart back — at full health it is worth bonus score instead |
+| Rapid fire | amber orb | the gun fires about 2.4x faster for 6 seconds (stacks up to 18s) |
+| Shield | blue orb | absorbs the next hit completely, up to two charges; a bubble wraps the player while it is up |
+
+The HUD shows the rapid-fire countdown and the shield charges under the health bar, and the
+centre message tells you what you just picked up. When you are already hurting, the
+spawner leans towards health pickups (70%), otherwise the three kinds are spread evenly.
+
+Meanwhile the waves ramp up in three ways:
+
+* **Speed** — every enemy walks 6% faster per wave (already there before the pickups).
+* **Toughness** — one extra hit point every 3 waves, up to +4, so late-run grunts take
+  five hits instead of three.
+* **Elites** — from wave 2 on, a growing share of spawns (6% per wave, capped at 45%) are
+  purple elites: 32% bigger, one extra hit point, bite for two hearts instead of one and
+  are a little slower, so they are shootable. An elite is worth three normal kills.
 
 ---
 
@@ -59,7 +83,8 @@ cheap, deterministic, and impossible to fall off.
 | `scripts/player.gd` | Movement (input is interpreted in camera space, then projected onto the tangent plane), facing, auto-fire, health + invulnerability. |
 | `scripts/chase_camera.gd` | Hovers `distance` above the player along the surface normal and looks down, so the player is always centred. The "up" vector is parallel transported as you travel, which is what stops the view from flipping or spinning when you cross the poles. |
 | `scripts/bullet.gd` | Shots fly along great circles (not straight lines), so they visibly arc over the curvature and can still hit something around the horizon. |
-| `scripts/enemy.gd` | Walks the great circle towards the player, squashes when hit, shrinks away when killed. |
+| `scripts/enemy.gd` | Walks the great circle towards the player, squashes when hit, shrinks away when killed. `set_tier()` gives it the wave's extra health and the elite treatment (bigger, purple, hits harder). |
+| `scripts/pickup.gd` | Collectibles that float above the surface and bob: health, rapid fire, shield. Kinds are one enum value plus a colour, a label and one line in `Game._apply_pickup()`. |
 | `scripts/game.gd` | The director: frame order, spawning, waves, hit resolution, score, restart. |
 | `scripts/hud.gd` | Score / wave / health bar / messages, built in code so no assets need importing. |
 | `scripts/twin_stick_input.gd` | Reads the sticks and (re)creates the input actions at runtime, so the game still works even if the input map is missing. |
@@ -74,9 +99,12 @@ must be updated first, because the sticks are camera-relative.
 
 All of these are exported, so you can change them in the Inspector or in code:
 
-* `Game` — planet radius, spawn arc, spawn interval, waves, hit radii, score.
-* `Player` — speed, turn speed, fire rate, health, invulnerability.
-* `Enemy` — speed, health, contact damage.
+* `Game` — planet radius, spawn arc, spawn interval, waves, hit radii, score, the difficulty
+  ramp (`waves_per_health_bonus`, `max_enemy_health_bonus`, `elite_chance_per_wave`) and the
+  pickup cadence (`pickup_first_delay`, `pickup_interval_*`, `max_pickups`, `pickup_collect_distance`).
+* `Player` — speed, turn speed, fire rate, health, invulnerability, rapid-fire strength and
+  duration, shield charges.
+* `Enemy` — speed, health, contact damage, elite size and elite speed penalty.
 * `ChaseCamera` — height and smoothing.
 * `Bullet` — speed, lifetime, ride height.
 
@@ -140,7 +168,9 @@ build than the one it was stamped with — with a `sessionStorage` guard so it c
 * More enemies: several `Enemy` scenes with different `speed`/`health`, plus spawning patterns
   (rings, arcs, waves from one bearing).
 * Feel: screen shake on hit, muzzle flash, hit sparks, a death "pop" particle.
-* Progression: waves currently only scale speed and spawn rate — add weapon tiers or upgrades.
+* More power-ups: add a `Pickup.Kind`, a colour and a `Player` method — the spawner, the HUD
+  toast and the collection test all follow from that.
+* Weapon tiers: the same pickup plumbing can carry a spread shot or a piercing round.
 
 ## Continuous integration
 
@@ -151,8 +181,9 @@ build than the one it was stamped with — with a `sessionStorage` guard so it c
 * runs `tests/headless_smoke.tscn`, a headless gameplay self-test that drives the real game for
   five seconds of fixed-step simulation and asserts the boring-but-important invariants
   (the player runs and stays planted on the sphere, the camera keeps it centred, aiming fires,
-  enemies spawn, bullets connect, damage and invulnerability behave, and the touch sticks feed
-  the same movement/aim vectors). Run it locally with
+  enemies spawn, bullets connect, damage and invulnerability behave, the touch sticks feed the
+  same movement/aim vectors, pickups heal/absorb/collect and enemy tiers scale with the wave).
+  Run it locally with
   `godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn`,
 * stamps every asset with the commit sha (cache-busting, see above),
 * exports the `Web` preset and publishes it to GitHub Pages.

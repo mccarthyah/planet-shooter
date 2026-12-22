@@ -4,8 +4,8 @@ extends CanvasLayer
 ## Minimal heads-up display, built in code so the project needs no imported
 ## assets (keeps the web export tiny and import-free).
 ##
-## Shows score, wave, a health bar, a transient centre message (wave banners,
-## "game over") and a controls hint.
+## Shows score, wave, a health bar, the running power-ups, a transient centre
+## message (wave banners, "game over", pickup toasts) and a controls hint.
 
 const ACCENT: Color = Color(0.45, 0.95, 0.98)
 const SOFT: Color = Color(0.72, 0.82, 0.92)
@@ -18,6 +18,7 @@ var _score_label: Label
 var _wave_label: Label
 var _health_back: ColorRect
 var _health_fill: ColorRect
+var _power_label: Label
 var _message_label: Label
 var _hint_label: Label
 var _message_timer: float = 0.0
@@ -49,6 +50,10 @@ func _ready() -> void:
 	_place(_health_fill, 28.0, 104.0, 28.0 + HEALTH_BAR_SIZE.x, 104.0 + HEALTH_BAR_SIZE.y)
 	root.add_child(_health_fill)
 
+	_power_label = _make_label(18, ACCENT)
+	_place(_power_label, 28.0, 126.0, 560.0, 150.0)
+	root.add_child(_power_label)
+
 	_message_label = _make_label(40, Color(1.0, 0.98, 0.9))
 	_message_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -66,6 +71,7 @@ func _ready() -> void:
 	root.add_child(_hint_label)
 
 	update_state(0, 1, 5, 5)
+	update_power_ups(0.0, 0)
 	clear_message()
 
 
@@ -88,6 +94,18 @@ func update_state(score: int, wave: int, health: int, max_health: int) -> void:
 		var ratio := clampf(float(health) / float(maxi(max_health, 1)), 0.0, 1.0)
 		_health_fill.offset_right = 28.0 + HEALTH_BAR_SIZE.x * ratio
 		_health_fill.color = Color(0.95, 0.3, 0.32).lerp(Color(0.35, 0.95, 0.6), ratio)
+
+
+## Refreshes the power-up line: rapid fire counts down, shields show as charges.
+func update_power_ups(rapid_seconds: float, shields: int) -> void:
+	if _power_label == null:
+		return
+	var parts := PackedStringArray()
+	if rapid_seconds > 0.0:
+		parts.append("RAPID FIRE %.1fs" % rapid_seconds)
+	if shields > 0:
+		parts.append("SHIELD x%d" % shields)
+	_power_label.text = "    ".join(parts)
 
 
 ## Shows a centre message. Pass a negative [param duration] to keep it forever.

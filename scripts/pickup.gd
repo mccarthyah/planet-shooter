@@ -1,0 +1,135 @@
+class_name Pickup
+extends Node3D
+
+## A collectible that pops out of the planet and floats above the surface until
+## the player runs into it.
+##
+## Like every other actor it is positioned by a unit surface direction, so it
+## cannot leave the sphere, and [Game] collects it with the same cheap angular
+## distance test used for bullets and bites - no physics, no Area3D.
+##
+## Kinds
+## [br]- [b]HEALTH[/b]: one heart back (score instead when already at full health)
+## [br]- [b]RAPID_FIRE[/b]: the gun fires much faster for a few seconds
+## [br]- [b]SHIELD[/b]: absorbs the next hit completely
+##
+## The look is built in the scene and tinted from [method color_for], so a new
+## kind only needs a colour, a label and one line in [method Game._apply_pickup].
+
+enum Kind {
+	HEALTH,
+	RAPID_FIRE,
+	SHIELD,
+}
+
+const HEALTH_COLOR: Color = Color(0.35, 1.0, 0.55, 1.0)
+const RAPID_FIRE_COLOR: Color = Color(1.0, 0.82, 0.25, 1.0)
+const SHIELD_COLOR: Color = Color(0.42, 0.8, 1.0, 1.0)
+
+## Seconds before an uncollected pickup disappears.
+@export var lifetime: float = 18.0
+## Height above the surface the pickup floats at.
+@export var hover_height: float = 1.0
+## Amplitude of the up/down bob.
+@export var bob_height: float = 0.18
+@export var pulse_speed: float = 4.4
+## Base emission of the core, pulsed while it waits to be collected.
+@export var glow_energy: float = 1.7
+
+var kind: Kind = Kind.HEALTH
+var surface_dir: Vector3 = Vector3.UP
+var radius: float = 30.0
+var collected: bool = false
+
+var _age: float = 0.0
+var _bob: float = 0.0
+
+@onready var _core: MeshInstance3D = $Core
+@onready var _ring: MeshInstance3D = $Ring
+@onready var _glow: OmniLight3D = $Glow
+
+
+static func color_for(p_kind: Kind) -> Color:
+	match p_kind:
+		Kind.RAPID_FIRE:
+			return RAPID_FIRE_COLOR
+		Kind.SHIELD:
+			return SHIELD_COLOR
+		_:
+			return HEALTH_COLOR
+
+
+static func label_for(p_kind: Kind) -> String:
+	match p_kind:
+		Kind.RAPID_FIRE:
+			return "RAPID FIRE"
+		Kind.SHIELD:
+			return "SHIELD UP"
+		_:
+			return "+1 HEALTH"
+
+
+## Places the pickup on the planet and tints it for [param p_kind].
+func setup(p_kind: Kind, spawn_dir: Vector3, planet_radius: float) -> void:
+	kind = p_kind
+	surface_dir = spawn_dir.normalized()
+	radius = planet_radius
+	collected = false
+	_age = 0.0
+	_bob = 0.0
+	_apply_look()
+	_apply_transform()
+
+
+func _process(delta: float) -> void:
+	if collected:
+		return
+	_age += delta
+	if _age >= lifetime:
+		collected = true
+		queue_free()
+		return
+	_bob = sin(_age * 2.6) * bob_height
+	_apply_transform()
+	var pulse := 1.0 + sin(_age * pulse_speed) * 0.22
+	_set_emission(_core, glow_energy * pulse)
+	if _glow != null:
+		_glow.light_energy = 1.2 * pulse
+
+
+## True once the pickup has been grabbed or has timed out.
+func is_expired() -> bool:
+	return collected
+
+
+func _apply_look() -> void:
+	var color := color_for(kind)
+	_tint(_core, color, 1.0)
+	_tint(_ring, color.lightened(0.2), 0.5)
+	if _glow != null:
+		_glow.light_color = color
+
+
+func _tint(mesh: MeshInstance3D, color: Color, alpha: float) -> void:
+	if mesh == null:
+		return
+	var material := mesh.material_override as StandardMaterial3D
+	if material == null:
+		return
+	material.albedo_color = Color(color.r, color.g, color.b, alpha)
+	material.emission = color
+	_set_emission(mesh, glow_energy)
+
+
+func _set_emission(mesh: MeshInstance3D, strength: float) -> void:
+	if mesh == null:
+		return
+	var material := mesh.material_override as StandardMaterial3D
+	if material != null:
+		material.emission_energy_multiplier = strength
+
+
+func _apply_transform() -> void:
+	var world_position := surface_dir * (radius + hover_height + _bob)
+	var orientation := SphereMath.orient(surface_dir, SphereMath.tangent_hint(surface_dir))
+	global_transform = Transform3D(orientation, world_position)

@@ -6,7 +6,8 @@ extends Node
 ## seconds and asserts the things that are easy to break and hard to see:
 ## running around the sphere, the player staying planted on its surface, the
 ## camera keeping the player centred, aiming/firing, spawning, bullet hits,
-## damage, invulnerability and the touch stick layer that the web build uses.
+## damage, invulnerability, the touch stick layer that the web build uses,
+## power-up pickups and the wave-by-wave enemy tiers.
 ##
 ## Run it (no display needed):
 ##   godot --headless --path . --fixed-fps 60 res://tests/headless_smoke.tscn
@@ -15,6 +16,8 @@ extends Node
 
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
 const BULLET_SCENE: PackedScene = preload("res://scenes/bullet.tscn")
+const PICKUP_SCENE: PackedScene = preload("res://scenes/pickup.tscn")
+const ENEMY_SCENE: PackedScene = preload("res://scenes/enemy.tscn")
 
 const RUN_TIME: float = 5.0
 const ATOL: float = 0.01
@@ -37,6 +40,7 @@ var _did_spawn: bool = false
 var _did_hit: bool = false
 var _did_damage: bool = false
 var _did_touch: bool = false
+var _did_power_ups: bool = false
 
 
 func _ready() -> void:
@@ -132,6 +136,87 @@ func _process(delta: float) -> void:
 		TouchSticks.aim_vector = Vector2.ZERO
 		_check("released touch stick centres again", TwinStickInput.move_vector() == Vector2.ZERO)
 
+	if _elapsed > 2.8 and not _did_power_ups:
+		_did_power_ups = true
+		# Everything below is synchronous, so no enemy bite or spawn can slip in
+		# between the setup and the assertion.
+
+		# --- health pickups ---------------------------------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		_player.take_damage(2)
+		var hurt := _player.health
+		_check("damage leaves the player hurt", hurt < _player.max_health)
+		_check("a health pickup heals one heart", _player.heal(1) and _player.health == hurt + 1)
+		_player.heal(_player.max_health)
+		_check("healing never exceeds the maximum", _player.health == _player.max_health)
+		_check("a health pickup at full health does nothing", not _player.heal(1))
+
+		# --- shields ----------------------------------------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		_player.add_shield(1)
+		var before_shield_hit := _player.health
+		_check("a shield raises the charge count", _player.shield_charges == 1)
+		_player.take_damage(1)
+		_check(
+			"a shield absorbs a hit instead of a heart",
+			_player.health == before_shield_hit and _player.shield_charges == 0
+		)
+
+		# --- rapid fire -------------------------------------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		var normal_interval := _player.shot_interval()
+		_player.add_rapid_fire(_player.rapid_fire_seconds)
+		_check("rapid fire shortens the shot interval", _player.shot_interval() < normal_interval * 0.75)
+		_check("rapid fire runs on a timer", _player.rapid_fire_time > 0.0)
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		_check("a restart clears the power-ups", _player.shot_interval() == normal_interval)
+
+		# --- tougher enemies as the waves go on -------------------------------
+		var boss := ENEMY_SCENE.instantiate() as Enemy
+		boss.set_tier(2, true)
+		_check("tougher enemies get extra health", boss.max_health == 5 and boss.health == 5)
+		_check("elites hit harder", boss.contact_damage == 2)
+		_check("elites are flagged as elite", boss.is_elite())
+		var grunt := ENEMY_SCENE.instantiate() as Enemy
+		grunt.set_tier(1, false)
+		_check("normal enemies get the wave bonus too", grunt.max_health == 4 and not grunt.is_elite())
+		boss.free()
+		grunt.free()
+
+		var wave_before := int(_game.get("_wave"))
+		_game.set("_wave", 1)
+		_check("wave 1 enemies are the baseline", int(_game.call("_enemy_health_bonus")) == 0)
+		_game.set("_wave", 7)
+		_check("later waves add enemy health", int(_game.call("_enemy_health_bonus")) == 2)
+		_check("later waves also speed enemies up", float(_game.call("_enemy_speed_multiplier")) > 1.2)
+		_game.set("_wave", wave_before)
+
+		# --- pickups in the world ---------------------------------------------
+		var pickups := _game_pickups()
+		pickups.clear()
+		_game.call("_spawn_pickup")
+		_check("pickups can spawn", pickups.size() == 1)
+		if pickups.size() == 1:
+			var spawned: Pickup = pickups[0]
+			_check("a spawned pickup sits on the surface", absf(spawned.surface_dir.length() - 1.0) < ATOL)
+			_check("a spawned pickup floats above the ground", spawned.global_position.length() > _game.planet_radius)
+		for pickup in pickups:
+			if is_instance_valid(pickup):
+				pickup.queue_free()
+		pickups.clear()
+
+		# --- walking over one collects it -------------------------------------
+		_player.reset(_player.surface_dir, _game.planet_radius)
+		_player.take_damage(1)
+		var before_pickup := _player.health
+		var heart := PICKUP_SCENE.instantiate() as Pickup
+		_game.get_node("Entities").add_child(heart)
+		heart.setup(Pickup.Kind.HEALTH, _player.surface_dir, _game.planet_radius)
+		pickups.append(heart)
+		_game.call("_step_pickups")
+		_check("a health pickup under the player is collected", _player.health == before_pickup + 1)
+		_check("collected pickups leave the world", pickups.is_empty())
+
 	if _elapsed > RUN_TIME:
 		_finish()
 
@@ -142,6 +227,10 @@ func _game_bullets() -> Array:
 
 func _game_enemies() -> Array:
 	return _game.get("_enemies")
+
+
+func _game_pickups() -> Array:
+	return _game.get("_pickups")
 
 
 func _check(label: String, condition: bool) -> void:

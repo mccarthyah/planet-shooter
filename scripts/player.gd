@@ -15,6 +15,7 @@ extends Node3D
 
 signal fired(direction: Vector3)
 signal health_changed(health: int, max_health: int)
+signal shield_changed(charges: int)
 signal died()
 
 ## Speed along the surface, in world units per second.
@@ -26,6 +27,12 @@ signal died()
 @export var max_health: int = 5
 ## Grace period after being hit, so a swarm cannot delete the player instantly.
 @export var invulnerability_time: float = 0.9
+## Fraction of [member fire_interval] used while rapid fire is active.
+@export var rapid_fire_scale: float = 0.42
+## Seconds one rapid-fire pickup lasts.
+@export var rapid_fire_seconds: float = 6.0
+## Hits a shield can absorb at the same time.
+@export var max_shield_charges: int = 2
 
 ## Where the player sits on the planet (unit vector, planet centre -> player).
 var surface_dir: Vector3 = Vector3.UP
@@ -35,6 +42,10 @@ var radius: float = 30.0
 var facing: Vector3 = Vector3.FORWARD
 var health: int = 5
 var is_dead: bool = false
+## Seconds of rapid fire left (0 when the gun runs at its normal rate).
+var rapid_fire_time: float = 0.0
+## Hits the shield can still absorb before the next one hurts.
+var shield_charges: int = 0
 
 var _fire_cooldown: float = 0.0
 var _invulnerability: float = 0.0
@@ -43,6 +54,7 @@ var _blink_timer: float = 0.0
 var _death_tween: Tween
 
 @onready var _body: MeshInstance3D = $Body
+@onready var _shield: MeshInstance3D = $Shield
 
 
 func _ready() -> void:
@@ -55,6 +67,8 @@ func reset(spawn_dir: Vector3, planet_radius: float) -> void:
 	radius = planet_radius
 	health = max_health
 	is_dead = false
+	rapid_fire_time = 0.0
+	shield_charges = 0
 	_fire_cooldown = 0.0
 	_invulnerability = 0.0
 	_move_heading = Vector3.ZERO
@@ -66,6 +80,7 @@ func reset(spawn_dir: Vector3, planet_radius: float) -> void:
 	scale = Vector3.ONE
 	if _body != null:
 		_body.visible = true
+	_update_shield_visual()
 	_apply_transform()
 	health_changed.emit(health, max_health)
 
@@ -77,6 +92,7 @@ func step(delta: float) -> void:
 
 	_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
 	_invulnerability = maxf(0.0, _invulnerability - delta)
+	rapid_fire_time = maxf(0.0, rapid_fire_time - delta)
 	_update_invulnerability_blink(delta)
 
 	var camera := get_viewport().get_camera_3d()
@@ -111,9 +127,52 @@ func step(delta: float) -> void:
 		_fire()
 
 
+## Seconds between shots right now: rapid fire shortens it.
+func shot_interval() -> float:
+	if rapid_fire_time > 0.0:
+		return fire_interval * clampf(rapid_fire_scale, 0.05, 1.0)
+	return fire_interval
+
+
+## Heals up to [member max_health]. Returns false when there was nothing to heal,
+## so the caller can hand out something else instead (score, in our case).
+func heal(amount: int) -> bool:
+	if is_dead or amount <= 0 or health >= max_health:
+		return false
+	health = mini(max_health, health + amount)
+	health_changed.emit(health, max_health)
+	return true
+
+
+## Gives - or extends - rapid fire. Stacks up to a few pickups' worth.
+func add_rapid_fire(seconds: float) -> void:
+	if is_dead or seconds <= 0.0:
+		return
+	var cap := rapid_fire_seconds * 3.0
+	rapid_fire_time = minf(maxf(rapid_fire_time, 0.0) + seconds, cap)
+
+
+## Adds shield charges, up to [member max_shield_charges].
+func add_shield(charges: int = 1) -> void:
+	if is_dead or charges <= 0:
+		return
+	var before := shield_charges
+	shield_charges = clampi(shield_charges + charges, 0, max_shield_charges)
+	if shield_charges != before:
+		_update_shield_visual()
+		shield_changed.emit(shield_charges)
+
+
 ## Applies damage unless the player is still in its invulnerability window.
+## A shield charge eats the hit entirely instead of costing a heart.
 func take_damage(amount: int) -> void:
 	if is_dead or _invulnerability > 0.0:
+		return
+	if shield_charges > 0:
+		shield_charges -= 1
+		_invulnerability = invulnerability_time
+		_update_shield_visual()
+		shield_changed.emit(shield_charges)
 		return
 	health = maxi(0, health - amount)
 	_invulnerability = invulnerability_time
@@ -183,8 +242,13 @@ func _apply_transform() -> void:
 
 
 func _fire() -> void:
-	_fire_cooldown = fire_interval
+	_fire_cooldown = shot_interval()
 	fired.emit(facing)
+
+
+func _update_shield_visual() -> void:
+	if _shield != null:
+		_shield.visible = shield_charges > 0
 
 
 func _update_invulnerability_blink(delta: float) -> void:

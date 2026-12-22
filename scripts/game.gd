@@ -13,10 +13,12 @@ extends Node3D
 ## [br]1. camera follows (so stick input matches what the player sees)
 ## [br]2. player steps
 ## [br]3. enemies step, bullets step
-## [br]4. hits are resolved
+## [br]4. pickups are collected
+## [br]5. hits are resolved
 
 const ENEMY_SCENE: PackedScene = preload("res://scenes/enemy.tscn")
 const BULLET_SCENE: PackedScene = preload("res://scenes/bullet.tscn")
+const PICKUP_SCENE: PackedScene = preload("res://scenes/pickup.tscn")
 
 ## Radius of the battleground sphere. Everything else derives from it.
 @export var planet_radius: float = 30.0
@@ -38,6 +40,27 @@ const BULLET_SCENE: PackedScene = preload("res://scenes/bullet.tscn")
 @export var contact_distance: float = 1.3
 @export var knock_back_distance: float = 2.2
 @export var score_per_kill: int = 10
+## An elite is worth this many normal kills.
+@export var elite_score_multiplier: int = 3
+
+## --- difficulty ramp -------------------------------------------------------
+## Every this many waves enemies gain one extra hit point.
+@export var waves_per_health_bonus: int = 3
+@export var max_enemy_health_bonus: int = 4
+## Chance of an elite spawn per wave after the first, and its ceiling.
+@export var elite_chance_per_wave: float = 0.06
+@export var max_elite_chance: float = 0.45
+
+## --- pickups ---------------------------------------------------------------
+## Seconds until the first pickup appears.
+@export var pickup_first_delay: float = 5.0
+@export var pickup_interval_min: float = 7.0
+@export var pickup_interval_max: float = 12.0
+@export var max_pickups: int = 3
+@export var pickup_arc_min: float = 3.5
+@export var pickup_arc_max: float = 9.0
+## Angular distance (world units) within which the player grabs a pickup.
+@export var pickup_collect_distance: float = 1.6
 
 @onready var _planet: MeshInstance3D = $Planet
 @onready var _starfield: MeshInstance3D = $Starfield
@@ -49,6 +72,7 @@ const BULLET_SCENE: PackedScene = preload("res://scenes/bullet.tscn")
 
 var _enemies: Array[Enemy] = []
 var _bullets: Array[Bullet] = []
+var _pickups: Array[Pickup] = []
 var _rng := RandomNumberGenerator.new()
 
 var _score: int = 0
@@ -56,6 +80,7 @@ var _wave: int = 1
 var _kills: int = 0
 var _spawn_interval: float = 1.5
 var _spawn_timer: float = 0.0
+var _pickup_timer: float = 5.0
 var _game_over: bool = false
 
 
@@ -66,6 +91,7 @@ func _ready() -> void:
 
 	_player.fired.connect(_on_player_fired)
 	_player.health_changed.connect(_on_player_health_changed)
+	_player.shield_changed.connect(_on_player_shield_changed)
 	_player.died.connect(_on_player_died)
 
 	_start_run()
@@ -81,11 +107,13 @@ func _process(delta: float) -> void:
 	_player.step(delta)
 	_step_enemies(delta)
 	_step_bullets(delta)
+	_step_pickups()
 	_resolve_bullet_hits()
 	_resolve_enemy_contact()
 	_prune_entities()
 	_update_spawning(delta)
 	_hud.update_state(_score, _wave, _player.health, _player.max_health)
+	_hud.update_power_ups(_player.rapid_fire_time, _player.shield_charges)
 
 
 # --- run lifecycle -----------------------------------------------------------
@@ -99,17 +127,23 @@ func _start_run() -> void:
 		if is_instance_valid(bullet):
 			bullet.queue_free()
 	_bullets.clear()
+	for pickup in _pickups:
+		if is_instance_valid(pickup):
+			pickup.queue_free()
+	_pickups.clear()
 
 	_score = 0
 	_wave = 1
 	_kills = 0
 	_spawn_interval = base_spawn_interval
 	_spawn_timer = first_spawn_delay
+	_pickup_timer = pickup_first_delay
 	_game_over = false
 
 	_player.reset(Vector3.UP, planet_radius)
 	_camera_rig.snap_to(_player.global_position, _player.surface_dir)
 	_hud.update_state(_score, _wave, _player.health, _player.max_health)
+	_hud.update_power_ups(_player.rapid_fire_time, _player.shield_charges)
 	_hud.show_message("RUN!", 1.0)
 
 
@@ -152,7 +186,7 @@ func _resolve_bullet_hits() -> void:
 				bullet.alive = false
 				if enemy.take_hit(1):
 					_kills += 1
-					_score += score_per_kill * _wave
+					_score += score_per_kill * _wave * (elite_score_multiplier if enemy.is_elite() else 1)
 					_check_wave()
 				break
 
@@ -188,11 +222,16 @@ func _prune_entities() -> void:
 
 func _update_spawning(delta: float) -> void:
 	_spawn_timer -= delta
-	if _spawn_timer > 0.0:
-		return
-	if _enemies.size() < max_enemies:
-		_spawn_enemy()
-	_spawn_timer = _spawn_interval
+	if _spawn_timer <= 0.0:
+		if _enemies.size() < max_enemies:
+			_spawn_enemy()
+		_spawn_timer = _spawn_interval
+
+	_pickup_timer -= delta
+	if _pickup_timer <= 0.0:
+		if _pickups.size() < max_pickups:
+			_spawn_pickup()
+		_pickup_timer = _rng.randf_range(pickup_interval_min, pickup_interval_max)
 
 
 func _spawn_enemy() -> void:
@@ -201,8 +240,93 @@ func _spawn_enemy() -> void:
 	var spawn_dir := SphereMath.advance_dir(_player.surface_dir, bearing, arc / maxf(planet_radius, 1.0))
 	var enemy := ENEMY_SCENE.instantiate() as Enemy
 	_entities.add_child(enemy)
-	enemy.setup(spawn_dir, planet_radius, 1.0 + float(_wave - 1) * enemy_speed_growth)
+	enemy.setup(spawn_dir, planet_radius, _enemy_speed_multiplier())
+	enemy.set_tier(_enemy_health_bonus(), _roll_elite())
 	_enemies.append(enemy)
+
+
+## Enemies get faster every wave (see [member enemy_speed_growth]).
+func _enemy_speed_multiplier() -> float:
+	return 1.0 + float(_wave - 1) * enemy_speed_growth
+
+
+## One extra hit point every [member waves_per_health_bonus] waves, capped.
+func _enemy_health_bonus() -> int:
+	if waves_per_health_bonus <= 0:
+		return 0
+	var steps := floori(float(_wave - 1) / float(waves_per_health_bonus))
+	return mini(steps, max_enemy_health_bonus)
+
+
+## Elites show up from wave 2 on and get more common as the run goes.
+func _roll_elite() -> bool:
+	if _wave < 2:
+		return false
+	var chance := minf(float(_wave - 1) * elite_chance_per_wave, max_elite_chance)
+	return _rng.randf() < chance
+
+
+# --- pickups -----------------------------------------------------------------
+
+func _spawn_pickup() -> void:
+	var bearing := SphereMath.random_bearing(_rng, _player.surface_dir)
+	var arc := _rng.randf_range(pickup_arc_min, pickup_arc_max)
+	var spawn_dir := SphereMath.advance_dir(_player.surface_dir, bearing, arc / maxf(planet_radius, 1.0))
+	var pickup := PICKUP_SCENE.instantiate() as Pickup
+	_entities.add_child(pickup)
+	pickup.setup(_roll_pickup_kind(), spawn_dir, planet_radius)
+	_pickups.append(pickup)
+
+
+## Hearts when the player is hurt, otherwise an even spread of everything.
+func _roll_pickup_kind() -> Pickup.Kind:
+	var roll := _rng.randf()
+	if float(_player.health) <= float(_player.max_health) * 0.5:
+		if roll < 0.7:
+			return Pickup.Kind.HEALTH
+		if roll < 0.9:
+			return Pickup.Kind.SHIELD
+		return Pickup.Kind.RAPID_FIRE
+	if roll < 0.4:
+		return Pickup.Kind.HEALTH
+	if roll < 0.7:
+		return Pickup.Kind.SHIELD
+	return Pickup.Kind.RAPID_FIRE
+
+
+## Collects everything the player is standing on and drops expired pickups.
+func _step_pickups() -> void:
+	for i in range(_pickups.size() - 1, -1, -1):
+		var pickup := _pickups[i]
+		if not is_instance_valid(pickup) or pickup.is_expired():
+			_pickups.remove_at(i)
+			continue
+		if _player.is_dead or _game_over:
+			continue
+		if _arc_distance(pickup.surface_dir, _player.surface_dir) > pickup_collect_distance:
+			continue
+		var kind := pickup.kind
+		pickup.collected = true
+		pickup.queue_free()
+		_pickups.remove_at(i)
+		_apply_pickup(kind)
+
+
+func _apply_pickup(kind: Pickup.Kind) -> void:
+	match kind:
+		Pickup.Kind.RAPID_FIRE:
+			_player.add_rapid_fire(_player.rapid_fire_seconds)
+			_hud.show_message(Pickup.label_for(kind), 1.0)
+		Pickup.Kind.SHIELD:
+			_player.add_shield(1)
+			_hud.show_message(Pickup.label_for(kind), 1.0)
+		_:
+			if _player.heal(1):
+				_hud.show_message(Pickup.label_for(kind), 1.0)
+			else:
+				var bonus := score_per_kill * _wave
+				_score += bonus
+				_hud.show_message("FULL HEALTH +%d" % bonus, 1.0)
 
 
 func _check_wave() -> void:
@@ -227,6 +351,11 @@ func _on_player_fired(direction: Vector3) -> void:
 
 func _on_player_health_changed(health: int, max_health: int) -> void:
 	_hud.update_state(_score, _wave, health, max_health)
+
+
+func _on_player_shield_changed(charges: int) -> void:
+	if charges <= 0:
+		_hud.show_message("SHIELD BROKEN", 1.0)
 
 
 func _on_player_died() -> void:

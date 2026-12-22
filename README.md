@@ -162,8 +162,11 @@ deploy steps are skipped so a broken build never replaces the live site.
 
 ## Status
 
-Written against Godot 4.8 (verified: GDScript parses cleanly and the sphere/camera/bullet
-math was checked with an offline simulation — movement stays screen-relative, the camera roll
-stays stable over a full lap including both poles, shots ride the surface and hit, and the
-player stays centred). It has not been run inside the Godot editor from this environment, so
-do open an issue/ask if anything misbehaves on first launch.
+Built and tested with Godot 4.8 (`4.8.stable.official.6b1d9928d`). CI runs the headless
+self-test (14 checks, including the touch-stick layer) on every push and only deploys when it
+passes, so the published build is always one that booted and played for five simulated seconds.
+
+The touch sticks are driven by `InputEventScreenTouch`/`InputEventScreenDrag`, which is what the
+web platform emits for real fingers; the self-test covers the merge logic but not a physical
+screen, so please shout if the ring size or the thumb split ever feels off on a specific phone —
+`RING_FRACTION`, `HOME_FRACTION` and the two deadzones in `scripts/touch_sticks.gd` are the knobs.

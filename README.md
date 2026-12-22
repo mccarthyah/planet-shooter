@@ -80,6 +80,26 @@ same field — so the hills you see are exactly the hills everything collides wi
   gentle enough to stand next to), each with a glowing crystal tip, and they still block bodies
   and bullets exactly as before.
 
+### Surface materials
+
+The planet is textured entirely in shaders — no imported images, so the web export stays tiny:
+
+* **Biomes by altitude.** Basins and lowland, mossy plains, high plateaus and snow on the flat
+  tops are blended from the relief height, which the shader reads straight off each vertex
+  (`length(VERTEX) - base_radius`).
+* **Bare rock on slopes.** The shader compares each vertex's normal with its radial direction, so
+  a mountainside that is too steep to climb also *looks* like rock instead of moss, and gets
+  rougher where it is steeper.
+* **Three octaves of procedural grain.** Nested sine noise in the direction on the sphere (so
+  there are no UV seams and nothing pinches at the poles) mottles the ground at landmass, medium
+  and speckle scales, with the finest layer fading out as the camera pulls back so hills do not
+  shimmer.
+* **Glowing vein networks** in the lowlands, pulsing slowly, plus the lat/long grid kept as a
+  light dusting so you can still read your own movement.
+* **Rocks get their own material** — strata bands, darker crevices, a lighter tip and an energy
+  seam, with a random seed per prop so no two are the same. It is `preload`ed rather than loaded
+  by path, so the exporter always packs it.
+
 The layout is generated from a fixed seed, so it is the same planet every run. A gentle circle is
 always kept around your landing spot, and nothing spawns on impassable ground — enemies, pickups,
 experience orbs and bosses are all nudged onto walkable ground before they appear.
@@ -169,7 +189,8 @@ cheap, deterministic, and impossible to fall off.
 | `scripts/game.gd` | The director: frame order, spawning, waves, hit resolution, score, restart. |
 | `scripts/twin_stick_input.gd` | Reads the sticks and (re)creates the input actions at runtime, so the game still works even if the input map is missing. |
 | `scripts/touch_sticks.gd` | The on-screen twin sticks for phones/tablets: raw touch events in, two screen-space vectors out (plus tap-to-restart). |
-| `shaders/planet.gdshader` | The la/lo grid that makes movement readable (a plain sphere looks static while you run). |
+| `shaders/planet.gdshader` | The surface material: biome ramp by altitude, bare rock by slope, three noise octaves, glowing lowland veins and the la/lo grid, all computed from the direction on the sphere. |
+| `shaders/rock.gdshader` | The rock material: strata, grain, darker crevices, lighter tip and an energy seam, seeded per prop. |
 | `shaders/starfield.gdshader` | Procedural stars — no sky texture needed. |
 
 Frame order lives in `Game._simulate`: camera → player → drones → enemies and boss → bullets →

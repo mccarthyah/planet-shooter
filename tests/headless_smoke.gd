@@ -792,6 +792,30 @@ func _relief_checks(terrain: Terrain) -> void:
 		_check("the relief mesh has geometry", verts.size() > 1000)
 		_check("the mesh follows the height field", tallest > _game.planet_radius + 1.0)
 
+	# The surface material is what makes the relief readable: it has to be the
+	# relief-aware shader, and it has to have been told the base radius and the
+	# height range it tints against.
+	var surface_material := planet.material_override as ShaderMaterial
+	_check("the surface uses the relief material", surface_material != null and surface_material.shader != null)
+	if surface_material != null:
+		var base: Variant = surface_material.get_shader_parameter("base_radius")
+		var high: Variant = surface_material.get_shader_parameter("height_high")
+		_check(
+			"the surface material knows its height range",
+			base != null and float(base) > 0.0 and high != null and float(high) > 1.0
+		)
+
+	# And the props wear the textured rock material rather than flat colour.
+	if terrain.get_child_count() > 0:
+		var rock_root := terrain.get_child(0)
+		var rock_mesh := rock_root.get_child(0) as MeshInstance3D
+		_check(
+			"rocks wear their own textured material",
+			rock_mesh != null
+			and rock_mesh.material_override is ShaderMaterial
+			and (rock_mesh.material_override as ShaderMaterial).shader != null
+		)
+
 
 ## Deterministic points on the sphere (Fibonacci lattice) for sampling the relief.
 func _sample_dir(index: int, count: int) -> Vector3:

@@ -41,8 +41,10 @@ class Feature:
 	## Falloff width, as a chord distance between 0 and 2 (2 is the antipode).
 	var width: float = 0.2
 
-const ROCK_ALBEDO: Color = Color(0.24, 0.26, 0.33, 1.0)
-const ROCK_EMISSION: Color = Color(0.05, 0.07, 0.11, 1.0)
+## Preloaded (rather than `load`ed by path) so the exporter is guaranteed to pack
+## it: a runtime `load()` of a string path can be missed by the dependency scan.
+const ROCK_SHADER: Shader = preload("res://shaders/rock.gdshader")
+
 const CRYSTAL_ALBEDO: Color = Color(0.45, 0.92, 1.0, 1.0)
 const CRYSTAL_EMISSION: Color = Color(0.3, 0.85, 1.0, 1.0)
 
@@ -79,7 +81,6 @@ var radius: float = 30.0
 var _features: Array[Feature] = []
 var _rocks: Array[Rock] = []
 var _rng := RandomNumberGenerator.new()
-var _rock_material: StandardMaterial3D
 var _crystal_material: StandardMaterial3D
 
 
@@ -97,6 +98,7 @@ func build(planet_radius: float, seed_value: int = layout_seed, planet_mesh: Mes
 	_make_features()
 	if planet_mesh != null:
 		planet_mesh.mesh = _build_surface_mesh()
+		_tune_planet_material(planet_mesh)
 	_place_rocks()
 
 
@@ -390,20 +392,40 @@ func _build_surface_mesh() -> Mesh:
 
 
 func _make_materials() -> void:
-	_rock_material = StandardMaterial3D.new()
-	_rock_material.albedo_color = ROCK_ALBEDO
-	_rock_material.roughness = 0.92
-	_rock_material.metallic = 0.05
-	_rock_material.emission_enabled = true
-	_rock_material.emission = ROCK_EMISSION
-	_rock_material.emission_energy_multiplier = 0.6
-
 	_crystal_material = StandardMaterial3D.new()
 	_crystal_material.albedo_color = CRYSTAL_ALBEDO
 	_crystal_material.roughness = 0.2
 	_crystal_material.emission_enabled = true
 	_crystal_material.emission = CRYSTAL_EMISSION
 	_crystal_material.emission_energy_multiplier = 1.8
+
+
+## Every rock gets its own copy of the rock shader with a random seed, so no two
+## props wear the same grain.
+func _make_rock_material(seed_offset: float) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = ROCK_SHADER
+	material.set_shader_parameter("seed_offset", seed_offset)
+	return material
+
+
+## Hands the planet material the numbers it cannot know by itself: where the base
+## sphere is (so it can read the relief height off each vertex) and the range the
+## height field spans (so altitude can be normalised into a biome ramp).
+func _tune_planet_material(planet_mesh: MeshInstance3D) -> void:
+	var material := planet_mesh.material_override as ShaderMaterial
+	if material == null:
+		return
+	var low := 0.0
+	var high := 0.0
+	for feature in _features:
+		if feature.height < 0.0:
+			low += feature.height
+		else:
+			high += feature.height
+	material.set_shader_parameter("base_radius", radius)
+	material.set_shader_parameter("height_low", low - 0.5)
+	material.set_shader_parameter("height_high", high + 0.5)
 
 
 ## Builds one rock as a set of meshes: a rough cone body, a smaller shard leaning
@@ -417,6 +439,7 @@ func _build_tree(rock: Rock) -> void:
 		SphereMath.orient(rock.dir, bearing), surface_position(rock.dir)
 	)
 
+	var material := _make_rock_material(_rng.randf_range(0.0, 30.0))
 	var body := MeshInstance3D.new()
 	var cone := CylinderMesh.new()
 	cone.top_radius = rock.radius * 0.45
@@ -425,7 +448,7 @@ func _build_tree(rock: Rock) -> void:
 	cone.radial_segments = 7
 	cone.rings = 1
 	body.mesh = cone
-	body.material_override = _rock_material
+	body.material_override = material
 	body.position = Vector3(0.0, rock.height * 0.5 - 0.3, 0.0)
 	node.add_child(body)
 
@@ -437,7 +460,7 @@ func _build_tree(rock: Rock) -> void:
 	shard_mesh.radial_segments = 5
 	shard_mesh.rings = 1
 	shard.mesh = shard_mesh
-	shard.material_override = _rock_material
+	shard.material_override = material
 	shard.position = Vector3(rock.radius * 0.5, rock.height * 0.35, rock.radius * 0.15)
 	shard.rotation = Vector3(0.0, 0.0, -0.35)
 	node.add_child(shard)

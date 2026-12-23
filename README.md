@@ -1,7 +1,13 @@
-# Planet Shooter
+# Terra Boom
 
 A twin-stick shooter played on the surface of a tiny planet, built with **Godot 4.8**
-(GL Compatibility renderer, so it also exports to the web).
+(GL Compatibility renderer, so it also exports to the web). A Veloce Digital game.
+
+The game opens on the Veloce Digital logo, cross-fades into the **TERRA BOOM** title, and the
+title then slides up into the menu's header while the panel and its three buttons fade in
+underneath it — the black veil lifting onto the live planet, which has been sitting there behind
+the intro the whole time. Any key or tap skips straight to the menu, and PLAY (or Enter) hands the
+world over.
 
 You always see your ship in the middle of the screen: the camera hovers above the surface and
 looks straight down, while the planet rotates underneath you. Run around the sphere with the
@@ -20,6 +26,28 @@ clean sphere and a swarm of spiky drones that get nastier every wave.
 ```
 
 ---
+
+## The menu
+
+The front end is `scripts/frontend.gd`, drawn entirely in code like the HUD, over two logos and a
+handful of pieces lifted out of the Veloce Digital UI sheet into `assets/ui/` (~170 KB, quantised
+so the web build stays small):
+
+| Piece | Used for |
+| --- | --- |
+| `veloce_digital.png` | the opening splash, and the header of the credits card |
+| `terra_boom.png` | the title card, which morphs into the menu header |
+| `panel.png` | the menu panel and the info cards, as a nine-patch |
+| `button_green.png` / `button_blue.png` | the PLAY button, and CONTROLS / CREDITS / BACK |
+| `icon_play.png`, `icon_info.png`, `icon_trophy.png` | the icons inside those buttons |
+
+Everything else in the game is still procedural — the planet, the rocks, the ships and the HUD use
+no imported art — so this is the only image data in the build.
+
+CONTROLS and CREDITS open a card over the menu (tap outside it, or press Escape, to close). The
+menu is the only thing that runs before PLAY: the world is built and visible, but nothing
+simulates and nothing spawns until the run is handed over (`Game.begin_run()`), which is also what
+the self-test calls.
 
 ## Play it
 
@@ -227,6 +255,7 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
+| `scripts/frontend.gd` | The splash, the title morph and the menu: Veloce logo → TERRA BOOM → menu, with PLAY / CONTROLS / CREDITS, all built in code over the art in `assets/ui/`. |
 | `scripts/touch_sticks.gd` | The twin-stick widget. It is the last node in the scene, so it sees every touch first; `reserved_rects` (published by the HUD) is what stops it swallowing a thumb that lands on the weapon or dash chip. |
 | `scripts/weapons.gd` | The arsenal as data: name, rate, damage, pierce, splash, arc height and the two terrain flags, plus the mine timing constants and the unlock/cycle rules. |
 | `scripts/mine.gd` | The proximity mine: placed on the surface, arms after a moment, blinks faster as it waits, and hurts everything within its blast. |
@@ -239,7 +268,7 @@ cheap, deterministic, and impossible to fall off.
 | `scripts/pickup.gd` | Collectibles that float above the surface and bob: health, rapid fire, shield, experience, magnet, nova, stasis and satellite. Kinds are one enum value plus a colour, a label and one line in `Game._apply_pickup()`. |
 | `scripts/satellite.gd` | An orbiting gun on a great circle above the surface: it circles the player, spins for show and hands `Game` the heading of the enemy it should shoot. |
 | `scripts/upgrades.gd` | The five upgrade trees as pure data: colours, per-level bonuses, the milestone perk names/texts and the card dictionaries the HUD renders. |
-| `scripts/hud.gd` | Score / wave / health bar / boss bar / power-ups / messages, all built in code so no assets need importing, plus the level-up screen: three cards with keyboard / gamepad / mouse / tap input and hit-testing by card rectangle. |
+| `scripts/hud.gd` | Score / wave / health bar / boss bar / power-ups / messages, all built in code, plus the level-up screen: three cards with keyboard / gamepad / mouse / tap input and hit-testing by card rectangle. |
 | `scripts/game.gd` | The director: frame order, spawning, waves, hit resolution, score, restart. |
 | `scripts/twin_stick_input.gd` | Reads the sticks and (re)creates the input actions at runtime, so the game still works even if the input map is missing. |
 | `scripts/touch_sticks.gd` | The on-screen twin sticks for phones/tablets: raw touch events in, two screen-space vectors out (plus tap-to-restart). |

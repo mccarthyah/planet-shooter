@@ -152,6 +152,7 @@ var _satellites: Array[Satellite] = []
 var _enemy_bullets: Array[Bullet] = []
 var _boss: Boss = null
 var _rng := RandomNumberGenerator.new()
+@onready var _frontend: Frontend = get_node_or_null("Frontend") as Frontend
 
 var _score: int = 0
 var _wave: int = 1
@@ -166,6 +167,10 @@ var _active_choices: Array[Dictionary] = []
 var _game_over: bool = false
 var _boss_wave: int = 0
 var _focused: bool = true
+## True until the front-end menu hands the run over. The world is already built and
+## the planet is already turning, but nothing simulates and nothing spawns until the
+## player presses PLAY - the menu is a window onto the live scene, not a screenshot.
+var _menu_open: bool = true
 var _accumulator: float = 0.0
 
 
@@ -183,11 +188,33 @@ func _ready() -> void:
 	_hud.weapon_cycled.connect(_cycle_weapon)
 	_hud.dash_requested.connect(_request_dash)
 
+	if _frontend != null:
+		_frontend.play_pressed.connect(begin_run)
+	_hud.visible = false
 	_start_run()
+
+
+## Hands the world over from the front end: from here on the run simulates and the
+## HUD is live. Called by the menu's PLAY button (and by the self-test).
+func begin_run() -> void:
+	if not _menu_open:
+		return
+	_menu_open = false
+	_hud.visible = true
+	_accumulator = 0.0
+	if _frontend != null:
+		_frontend.dismiss()
+
+
+## True while the front-end menu is still in front of the game.
+func is_menu_open() -> bool:
+	return _menu_open
 
 
 func _process(delta: float) -> void:
 	if not _focused:
+		return
+	if _menu_open:
 		return
 	if _game_over:
 		if TwinStickInput.restart_pressed():
@@ -853,13 +880,15 @@ func _claim_weapon() -> void:
 ## answer to being surrounded (and to a mountain wall you do not want to skirt).
 ## Refused while the run is frozen, dead or between waves of the choice screen.
 func _request_dash() -> void:
-	if _player.is_dead or _game_over or _choosing:
+	if _player.is_dead or _game_over or _choosing or _menu_open:
 		return
 	_player.start_dash()
 
 
 ## The HUD's weapon chip (a tap, or Q/E) steps to the next weapon in the bag.
 func _cycle_weapon() -> void:
+	if _menu_open:
+		return
 	var before := _player.weapon
 	_player.cycle_weapon()
 	if _player.weapon == before:

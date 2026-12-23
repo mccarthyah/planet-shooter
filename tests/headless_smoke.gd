@@ -68,6 +68,11 @@ func _ready() -> void:
 
 	_check("touch stick widget is part of the scene", _game.get_node_or_null("TouchSticks") is TouchSticks)
 
+	# The menu owns the game until PLAY, so check it first and then hand over: the
+	# rest of this test drives the run, not the front end.
+	_frontend_checks()
+	_game.call("begin_run")
+
 	_start_dir = _player.surface_dir
 	# Pretend the player is holding the left stick forward and the right stick
 	# to the right, which should run and auto-fire.
@@ -1098,6 +1103,46 @@ func _arsenal_checks(terrain: Terrain) -> void:
 		"a restart puts the pulse cannon back in hand",
 		_player.weapon == Weapons.Id.PULSE and _player.unlocked_weapons.size() == 1
 	)
+
+
+## The front end: the Veloce splash, the title and the menu. It is the first thing
+## anyone sees, and the one screen that can make the whole game look unfinished, so
+## its pieces are checked rather than assumed.
+func _frontend_checks() -> void:
+	var frontend := _game.get_node_or_null("Frontend") as Frontend
+	_check("the front end is part of the scene", frontend != null)
+	if frontend == null:
+		return
+	_check("the game waits for the menu", _game.is_menu_open() and not _hud.visible)
+	_check(
+		"the menu art is imported",
+		Frontend.VELOCE_TEXTURE != null
+		and Frontend.TITLE_TEXTURE != null
+		and Frontend.PANEL_TEXTURE != null
+		and Frontend.BUTTON_GREEN_TEXTURE != null
+		and Frontend.BUTTON_BLUE_TEXTURE != null
+		and Frontend.ICON_PLAY_TEXTURE != null
+	)
+	_check("the menu draws over the HUD", frontend.layer > _hud.layer)
+	_check("the intro is playing at boot", not frontend.is_menu_ready())
+	frontend.skip_intro()
+	_check("skipping the intro brings the menu up", frontend.is_menu_ready())
+	var play := frontend.get("_play_button") as Button
+	_check("the play button is live", play != null and not play.disabled)
+	frontend.open_controls()
+	_check("the controls panel opens", frontend.is_overlay_open())
+	frontend.close_overlay()
+	_check("the controls panel closes", not frontend.is_overlay_open())
+	frontend.open_credits()
+	_check("the credits panel opens", frontend.is_overlay_open())
+	frontend.close_overlay()
+	_check(
+		"the menu sits inside the design resolution",
+		Frontend.PANEL_RECT.end.y < Frontend.DESIGN_SIZE.y
+		and Frontend.LOGO_HEADER.end.x <= Frontend.DESIGN_SIZE.x
+	)
+	frontend.press_play()
+	_check("play hands the game over", not _game.is_menu_open() and _hud.visible)
 
 
 ## The dash: a burst of speed with a window of invulnerability, and a cooldown that

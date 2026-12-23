@@ -603,6 +603,9 @@ func _input(event: InputEvent) -> void:
 ## Input during play: the weapon chip is a button, and Q/E (or Tab) do the same
 ## thing for a keyboard. The level-up screen takes over the rest.
 func _play_input(event: InputEvent) -> void:
+	if not visible:
+		# The front end owns the screen until the run starts.
+		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if not touch.pressed:

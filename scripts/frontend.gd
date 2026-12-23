@@ -32,17 +32,17 @@ const ICON_TROPHY_TEXTURE: Texture2D = preload("res://assets/ui/icon_trophy.png"
 const DESIGN_SIZE: Vector2 = Vector2(1280.0, 720.0)
 
 ## Where the title ends up once it has morphed into the menu header.
-const LOGO_HEADER: Rect2 = Rect2(190.0, 14.0, 900.0, 300.0)
+const LOGO_HEADER: Rect2 = Rect2(206.0, 16.0, 868.0, 289.0)
 ## Where the title sits while it is being shown off.
-const LOGO_SPLASH: Rect2 = Rect2(190.0, 210.0, 900.0, 300.0)
+const LOGO_SPLASH: Rect2 = Rect2(206.0, 216.0, 868.0, 289.0)
 ## The Veloce Digital logo, centred.
 const VELOCE_SPLASH: Rect2 = Rect2(390.0, 262.0, 500.0, 197.0)
 
-const PANEL_RECT: Rect2 = Rect2(360.0, 322.0, 560.0, 368.0)
+const PANEL_RECT: Rect2 = Rect2(356.0, 318.0, 568.0, 372.0)
 const BUTTON_WIDTH: float = 432.0
-const BUTTON_HEIGHT: float = 78.0
-const BUTTON_TOP: float = 348.0
-const BUTTON_PITCH: float = 100.0
+const BUTTON_HEIGHT: float = 92.0
+const BUTTON_TOP: float = 344.0
+const BUTTON_PITCH: float = 104.0
 
 const OVERLAY_PANEL: Rect2 = Rect2(290.0, 96.0, 700.0, 528.0)
 
@@ -421,7 +421,7 @@ func _build_overlay() -> void:
 	_overlay.add_child(_back_button)
 	_place(
 		_back_button,
-		Rect2(OVERLAY_PANEL.position.x + 170.0, OVERLAY_PANEL.end.y - 84.0, 360.0, 66.0)
+		Rect2(OVERLAY_PANEL.position.x + 160.0, OVERLAY_PANEL.end.y - 94.0, 380.0, 76.0)
 	)
 
 
@@ -463,8 +463,8 @@ func _make_button(
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		button.add_child(picture)
-		picture.position = Vector2(26.0, (BUTTON_HEIGHT - 52.0) * 0.5)
-		picture.size = Vector2(52.0, 52.0)
+		picture.position = Vector2(30.0, (BUTTON_HEIGHT - 54.0) * 0.5)
+		picture.size = Vector2(54.0, 54.0)
 	return button
 
 
@@ -473,8 +473,8 @@ func _make_style(frame: Texture2D, brightness: float) -> StyleBoxTexture:
 	style.texture = frame
 	style.texture_margin_left = 62.0
 	style.texture_margin_right = 62.0
-	style.texture_margin_top = 46.0
-	style.texture_margin_bottom = 46.0
+	style.texture_margin_top = 34.0
+	style.texture_margin_bottom = 34.0
 	style.set_content_margin_all(10.0)
 	style.modulate_color = Color(brightness, brightness, brightness, 1.0)
 	return style

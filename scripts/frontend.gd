@@ -34,7 +34,7 @@ const DESIGN_SIZE: Vector2 = Vector2(1280.0, 720.0)
 ## Where the title ends up once it has morphed into the menu header.
 const LOGO_HEADER: Rect2 = Rect2(206.0, 16.0, 868.0, 289.0)
 ## Where the title sits while it is being shown off.
-const LOGO_SPLASH: Rect2 = Rect2(206.0, 216.0, 868.0, 289.0)
+const LOGO_SPLASH: Rect2 = Rect2(140.0, 176.0, 1000.0, 333.0)
 ## The Veloce Digital logo, centred.
 const VELOCE_SPLASH: Rect2 = Rect2(390.0, 262.0, 500.0, 197.0)
 
@@ -262,13 +262,20 @@ func _start_intro() -> void:
 	_intro.tween_callback(_finish_morph)
 
 
+## The title arrives where the Veloce logo was - the cross-fade is a hand-over at the
+## same size - and then blooms out to fill the screen, which is what makes the step
+## into the menu read as one continuous move rather than three separate screens.
 func _reveal_title() -> void:
 	_title.visible = true
-	_title.scale = Vector2(0.94, 0.94)
-	var pop := create_tween()
-	pop.tween_property(_title, "scale", Vector2.ONE, TITLE_IN).set_trans(Tween.TRANS_BACK).set_ease(
-		Tween.EASE_OUT
-	)
+	_place(_title, VELOCE_SPLASH)
+	var grow := create_tween()
+	grow.set_parallel(true)
+	grow.tween_property(_title, "position", LOGO_SPLASH.position, TITLE_IN * 1.4).set_trans(
+		Tween.TRANS_CUBIC
+	).set_ease(Tween.EASE_OUT)
+	grow.tween_property(_title, "size", LOGO_SPLASH.size, TITLE_IN * 1.4).set_trans(
+		Tween.TRANS_BACK
+	).set_ease(Tween.EASE_OUT)
 
 
 ## The title slides up into the menu's header while the panel and its buttons
@@ -350,7 +357,7 @@ func _build() -> void:
 
 	_title = _make_texture(TITLE_TEXTURE)
 	_root.add_child(_title)
-	_place(_title, LOGO_SPLASH)
+	_place(_title, VELOCE_SPLASH)
 	_title.pivot_offset = LOGO_SPLASH.size * 0.5
 	_title.modulate.a = 0.0
 	_title.visible = false

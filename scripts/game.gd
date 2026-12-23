@@ -153,6 +153,7 @@ var _enemy_bullets: Array[Bullet] = []
 var _boss: Boss = null
 var _rng := RandomNumberGenerator.new()
 @onready var _frontend: Frontend = get_node_or_null("Frontend") as Frontend
+@onready var _backdrop: Node3D = get_node_or_null("Starfield") as Node3D
 
 var _score: int = 0
 var _wave: int = 1
@@ -215,6 +216,10 @@ func _process(delta: float) -> void:
 	if not _focused:
 		return
 	if _menu_open:
+		# Nothing simulates while the menu is up, but the sky keeps turning so the
+		# backdrop behind the splash breathes instead of sitting still.
+		if _backdrop != null:
+			_backdrop.rotate_y(delta * 0.02)
 		return
 	if _game_over:
 		if TwinStickInput.restart_pressed():

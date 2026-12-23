@@ -74,6 +74,7 @@ var _overlay_logo: TextureRect
 var _back_button: Button
 
 var _intro: Tween
+var _bloom: Tween
 var _morph: Tween
 var _fade: Tween
 var _menu_ready: bool = false
@@ -95,6 +96,8 @@ func skip_intro() -> void:
 		return
 	if _intro != null and _intro.is_valid():
 		_intro.kill()
+	if _bloom != null and _bloom.is_valid():
+		_bloom.kill()
 	if _morph != null and _morph.is_valid():
 		_morph.kill()
 	if not _menu_ready:
@@ -268,12 +271,12 @@ func _start_intro() -> void:
 func _reveal_title() -> void:
 	_title.visible = true
 	_place(_title, VELOCE_SPLASH)
-	var grow := create_tween()
-	grow.set_parallel(true)
-	grow.tween_property(_title, "position", LOGO_SPLASH.position, TITLE_IN * 1.4).set_trans(
+	_bloom = create_tween()
+	_bloom.set_parallel(true)
+	_bloom.tween_property(_title, "position", LOGO_SPLASH.position, TITLE_IN * 1.4).set_trans(
 		Tween.TRANS_CUBIC
 	).set_ease(Tween.EASE_OUT)
-	grow.tween_property(_title, "size", LOGO_SPLASH.size, TITLE_IN * 1.4).set_trans(
+	_bloom.tween_property(_title, "size", LOGO_SPLASH.size, TITLE_IN * 1.4).set_trans(
 		Tween.TRANS_BACK
 	).set_ease(Tween.EASE_OUT)
 

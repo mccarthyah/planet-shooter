@@ -1144,6 +1144,10 @@ func _frontend_checks() -> void:
 		and stage.anchor_top == 0.5
 		and stage.anchor_bottom == 0.5
 	)
+	_check(
+		"the title only travels into the header, it never resizes",
+		Frontend.LOGO_HEADER.size == Frontend.LOGO_SPLASH.size
+	)
 	var sticks := _game.get_node_or_null("TouchSticks") as Control
 	_check("the sticks stay off the menu", sticks != null and not sticks.visible)
 	_check("the intro is playing at boot", not frontend.is_menu_ready())

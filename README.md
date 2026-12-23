@@ -4,7 +4,8 @@ A twin-stick shooter played on the surface of a tiny planet, built with **Godot 
 (GL Compatibility renderer, so it also exports to the web). A Veloce Digital game.
 
 The game opens on the Veloce Digital logo, cross-fades into the **TERRA BOOM** title, and the
-title then slides up into the menu's header while the panel and its three buttons fade in
+title then slides — straight up, at the same size, never scaling — into the menu's header while the
+panel and its three buttons fade in
 underneath it — the veil lifting onto the live planet, which has been sitting there behind the
 intro the whole time. The veil is never fully opaque while the logos are up: the starfield and the
 planet's horizon stay visible behind them, faded, so the splash is set in the game's own sky rather
@@ -269,7 +270,7 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
-| `scripts/frontend.gd` | The splash, the title morph and the menu: Veloce logo → TERRA BOOM → menu, with PLAY / CONTROLS / CREDITS, all built in code over the art in `assets/ui/`. |
+| `scripts/frontend.gd` | The splash, the title's move and the menu: Veloce logo → TERRA BOOM → menu, with PLAY / CONTROLS / CREDITS, all built in code over the art in `assets/ui/`. |
 | `scripts/touch_sticks.gd` | The twin-stick widget. It is the last node in the scene, so it sees every touch first; `reserved_rects` (published by the HUD) is what stops it swallowing a thumb that lands on the weapon or dash chip. |
 | `scripts/weapons.gd` | The arsenal as data: name, rate, damage, pierce, splash, arc height and the two terrain flags, plus the mine timing constants and the unlock/cycle rules. |
 | `scripts/mine.gd` | The proximity mine: placed on the surface, arms after a moment, blinks faster as it waits, and hurts everything within its blast. |

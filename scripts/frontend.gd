@@ -31,18 +31,19 @@ const ICON_TROPHY_TEXTURE: Texture2D = preload("res://assets/ui/icon_trophy.png"
 ## canvas_items stretch), so the menu uses the same numbers as the HUD.
 const DESIGN_SIZE: Vector2 = Vector2(1280.0, 720.0)
 
-## Where the title ends up once it has morphed into the menu header.
-const LOGO_HEADER: Rect2 = Rect2(206.0, 16.0, 868.0, 289.0)
+## Where the title ends up once it has moved up into the menu header. It is the same
+## size as LOGO_SPLASH on purpose: the title only ever travels, it never scales.
+const LOGO_HEADER: Rect2 = Rect2(140.0, 6.0, 1000.0, 333.0)
 ## Where the title sits while it is being shown off - centred on the screen, so the
 ## starfield shows all the way round it.
-const LOGO_SPLASH: Rect2 = Rect2(140.0, 193.0, 1000.0, 333.0)
-## The Veloce Digital logo, centred.
-const VELOCE_SPLASH: Rect2 = Rect2(390.0, 262.0, 500.0, 197.0)
+const LOGO_SPLASH: Rect2 = Rect2(140.0, 190.0, 1000.0, 333.0)
+## The Veloce Digital logo, centred and big enough to be the whole screen on a phone.
+const VELOCE_SPLASH: Rect2 = Rect2(230.0, 198.0, 820.0, 323.0)
 
-const PANEL_RECT: Rect2 = Rect2(356.0, 318.0, 568.0, 372.0)
+const PANEL_RECT: Rect2 = Rect2(356.0, 348.0, 568.0, 340.0)
 const BUTTON_WIDTH: float = 432.0
 const BUTTON_HEIGHT: float = 92.0
-const BUTTON_TOP: float = 344.0
+const BUTTON_TOP: float = 368.0
 const BUTTON_PITCH: float = 104.0
 
 const OVERLAY_PANEL: Rect2 = Rect2(290.0, 96.0, 700.0, 528.0)
@@ -86,7 +87,6 @@ var _back_button: Button
 
 var _intro: Tween
 var _settle: Tween
-var _bloom: Tween
 var _morph: Tween
 var _fade: Tween
 var _menu_ready: bool = false
@@ -110,8 +110,6 @@ func skip_intro() -> void:
 		_intro.kill()
 	if _settle != null and _settle.is_valid():
 		_settle.kill()
-	if _bloom != null and _bloom.is_valid():
-		_bloom.kill()
 	if _morph != null and _morph.is_valid():
 		_morph.kill()
 	if not _menu_ready:
@@ -286,20 +284,11 @@ func _start_intro() -> void:
 	_intro.tween_callback(_finish_morph)
 
 
-## The title arrives where the Veloce logo was - the cross-fade is a hand-over at the
-## same size - and then blooms out to fill the screen, which is what makes the step
-## into the menu read as one continuous move rather than three separate screens.
+## The title cross-fades in at its own size, centred where the Veloce logo was, and
+## holds there. No scaling: from here on it only travels.
 func _reveal_title() -> void:
 	_title.visible = true
-	_place(_title, VELOCE_SPLASH)
-	_bloom = create_tween()
-	_bloom.set_parallel(true)
-	_bloom.tween_property(_title, "position", LOGO_SPLASH.position, TITLE_IN * 1.4).set_trans(
-		Tween.TRANS_CUBIC
-	).set_ease(Tween.EASE_OUT)
-	_bloom.tween_property(_title, "size", LOGO_SPLASH.size, TITLE_IN * 1.4).set_trans(
-		Tween.TRANS_BACK
-	).set_ease(Tween.EASE_OUT)
+	_place(_title, LOGO_SPLASH)
 
 
 ## The title slides up into the menu's header while the panel and its buttons
@@ -314,10 +303,8 @@ func _finish_morph() -> void:
 	_veil.visible = true
 	_morph = create_tween()
 	_morph.set_parallel(true)
+	# Straight up, same size: the title becomes the menu header without ever resizing.
 	_morph.tween_property(_title, "position", LOGO_HEADER.position, MORPH_TIME).set_trans(
-		Tween.TRANS_CUBIC
-	).set_ease(Tween.EASE_IN_OUT)
-	_morph.tween_property(_title, "size", LOGO_HEADER.size, MORPH_TIME).set_trans(
 		Tween.TRANS_CUBIC
 	).set_ease(Tween.EASE_IN_OUT)
 	_morph.tween_property(_title, "modulate:a", 1.0, 0.3)
@@ -330,7 +317,6 @@ func _finish_morph() -> void:
 
 
 func _enable_menu() -> void:
-	_title.size = LOGO_HEADER.size
 	_title.position = LOGO_HEADER.position
 	_title.modulate.a = 1.0
 	_veil.color = Color(_veil.color.r, _veil.color.g, _veil.color.b, 0.0)

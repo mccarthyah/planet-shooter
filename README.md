@@ -5,8 +5,15 @@ A twin-stick shooter played on the surface of a tiny planet, built with **Godot 
 
 The game opens on the Veloce Digital logo, cross-fades into the **TERRA BOOM** title, and the
 title then slides up into the menu's header while the panel and its three buttons fade in
-underneath it — the black veil lifting onto the live planet, which has been sitting there behind
-the intro the whole time. Any key or tap skips straight to the menu, and PLAY (or Enter) hands the
+underneath it — the veil lifting onto the live planet, which has been sitting there behind the
+intro the whole time. The veil is never fully opaque while the logos are up: the starfield and the
+planet's horizon stay visible behind them, faded, so the splash is set in the game's own sky rather
+than on a black card.
+
+The camera has two poses. For the menu it sits in an establishing shot (`ChaseCamera.set_reveal`):
+swung back behind the ship and pitched 46° off the nadir, so the planet's limb and the starfield
+above it fill the top third of the frame while the ship sits on the horizon, drifting slowly around
+the planet. PLAY swings it back down onto the ship over about a second. Any key or tap skips straight to the menu, and PLAY (or Enter) hands the
 world over.
 
 You always see your ship in the middle of the screen: the camera hovers above the surface and

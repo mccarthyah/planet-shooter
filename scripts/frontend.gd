@@ -33,8 +33,9 @@ const DESIGN_SIZE: Vector2 = Vector2(1280.0, 720.0)
 
 ## Where the title ends up once it has morphed into the menu header.
 const LOGO_HEADER: Rect2 = Rect2(206.0, 16.0, 868.0, 289.0)
-## Where the title sits while it is being shown off.
-const LOGO_SPLASH: Rect2 = Rect2(140.0, 176.0, 1000.0, 333.0)
+## Where the title sits while it is being shown off - centred on the screen, so the
+## starfield shows all the way round it.
+const LOGO_SPLASH: Rect2 = Rect2(140.0, 193.0, 1000.0, 333.0)
 ## The Veloce Digital logo, centred.
 const VELOCE_SPLASH: Rect2 = Rect2(390.0, 262.0, 500.0, 197.0)
 
@@ -48,6 +49,12 @@ const OVERLAY_PANEL: Rect2 = Rect2(290.0, 96.0, 700.0, 528.0)
 
 const ACCENT: Color = Color(0.62, 0.95, 1.0)
 const SOFT: Color = Color(0.74, 0.84, 0.94)
+
+## How dark the veil sits while the logos are up. It is never fully opaque: the
+## astral field - the starfield, the planet's horizon - stays visible behind both
+## logos, just faded, so the splash is set in the game's own sky. It lifts the rest of
+## the way when the title moves into the menu.
+const VEIL_INTRO_ALPHA: float = 0.75
 
 ## Seconds for each beat of the intro. Skipping jumps straight to the menu.
 const VELOCE_IN: float = 0.55
@@ -74,6 +81,7 @@ var _overlay_logo: TextureRect
 var _back_button: Button
 
 var _intro: Tween
+var _settle: Tween
 var _bloom: Tween
 var _morph: Tween
 var _fade: Tween
@@ -96,6 +104,8 @@ func skip_intro() -> void:
 		return
 	if _intro != null and _intro.is_valid():
 		_intro.kill()
+	if _settle != null and _settle.is_valid():
+		_settle.kill()
 	if _bloom != null and _bloom.is_valid():
 		_bloom.kill()
 	if _morph != null and _morph.is_valid():
@@ -255,6 +265,9 @@ func set_overlay_alpha(value: float) -> void:
 # --- the intro ---------------------------------------------------------------
 
 func _start_intro() -> void:
+	# The first frame is black; the sky comes up behind the first logo as it arrives.
+	_settle = create_tween()
+	_settle.tween_property(_veil, "color:a", VEIL_INTRO_ALPHA, 1.1)
 	_intro = create_tween()
 	_intro.tween_property(_veloce, "modulate:a", 1.0, VELOCE_IN)
 	_intro.tween_interval(VELOCE_HOLD)
@@ -300,7 +313,7 @@ func _finish_morph() -> void:
 		Tween.TRANS_CUBIC
 	).set_ease(Tween.EASE_IN_OUT)
 	_morph.tween_property(_title, "modulate:a", 1.0, 0.3)
-	_morph.tween_property(_veil, "color:a", 0.0, MORPH_TIME + 0.25)
+	_morph.tween_property(_veil, "color:a", 0.0, MORPH_TIME + 0.35)
 	_morph.tween_property(_panel, "modulate:a", 1.0, MORPH_TIME).set_delay(0.15)
 	for button in [_play_button, _controls_button, _credits_button]:
 		_morph.tween_property(button, "modulate:a", 1.0, MORPH_TIME * 0.8).set_delay(0.3)

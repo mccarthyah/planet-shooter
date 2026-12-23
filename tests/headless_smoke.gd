@@ -31,6 +31,7 @@ var _game: Game
 var _player: Player
 var _hud: Hud
 var _camera: Camera3D
+var _camera_rig: ChaseCamera
 
 var _checks: int = 0
 var _failures: int = 0
@@ -52,6 +53,7 @@ var _did_upgrades: bool = false
 var _did_enemies: bool = false
 var _did_boss: bool = false
 var _did_terrain: bool = false
+var _did_camera_shot: bool = false
 
 
 func _ready() -> void:
@@ -61,6 +63,7 @@ func _ready() -> void:
 	_player = _game.get_node_or_null("Entities/Player") as Player
 	_hud = _game.get_node_or_null("HUD") as Hud
 	_camera = get_viewport().get_camera_3d()
+	_camera_rig = _camera.get_parent() as ChaseCamera if _camera != null else null
 	if _player == null or _camera == null:
 		_check("game scene instanced (player + camera)", false)
 		_finish()
@@ -82,6 +85,12 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_elapsed += delta
+	if not _did_camera_shot and _elapsed > 1.5:
+		_did_camera_shot = true
+		_check(
+			"play swings the camera back onto the ship",
+			_camera_rig == null or _camera_rig.reveal_amount() < 0.25
+		)
 	_heartbeat += delta
 	if _heartbeat >= 0.5:
 		_heartbeat = 0.0
@@ -1125,6 +1134,10 @@ func _frontend_checks() -> void:
 	)
 	_check("the menu draws over the HUD", frontend.layer > _hud.layer)
 	_check("the intro is playing at boot", not frontend.is_menu_ready())
+	_check(
+		"the menu opens on the establishing shot",
+		_camera_rig != null and _camera_rig.reveal_amount() > 0.9
+	)
 	frontend.skip_intro()
 	_check("skipping the intro brings the menu up", frontend.is_menu_ready())
 	var play := frontend.get("_play_button") as Button
@@ -1141,6 +1154,8 @@ func _frontend_checks() -> void:
 		Frontend.PANEL_RECT.end.y < Frontend.DESIGN_SIZE.y
 		and Frontend.LOGO_HEADER.end.x <= Frontend.DESIGN_SIZE.x
 	)
+	var veil := frontend.get("_veil") as ColorRect
+	_check("the menu leaves the sky on show behind it", veil != null and not veil.visible)
 	frontend.press_play()
 	_check("play hands the game over", not _game.is_menu_open() and _hud.visible)
 

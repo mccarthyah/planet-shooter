@@ -191,6 +191,8 @@ func _ready() -> void:
 
 	if _frontend != null:
 		_frontend.play_pressed.connect(begin_run)
+		# The menu opens on the wide establishing shot rather than on the ship.
+		_camera_rig.set_reveal(1.0, true)
 	_hud.visible = false
 	_start_run()
 
@@ -203,6 +205,8 @@ func begin_run() -> void:
 	_menu_open = false
 	_hud.visible = true
 	_accumulator = 0.0
+	# Swing down out of the establishing shot onto the ship.
+	_camera_rig.set_reveal(0.0)
 	if _frontend != null:
 		_frontend.dismiss()
 
@@ -216,10 +220,12 @@ func _process(delta: float) -> void:
 	if not _focused:
 		return
 	if _menu_open:
-		# Nothing simulates while the menu is up, but the sky keeps turning so the
-		# backdrop behind the splash breathes instead of sitting still.
+		# Nothing simulates while the menu is up, but the sky keeps turning and the
+		# camera keeps drifting around the planet, so the astral field behind the
+		# splash breathes instead of sitting still.
 		if _backdrop != null:
 			_backdrop.rotate_y(delta * 0.02)
+		_camera_rig.follow(_player.global_position, _player.surface_dir, delta)
 		return
 	if _game_over:
 		if TwinStickInput.restart_pressed():

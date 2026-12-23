@@ -20,9 +20,15 @@ signal dash_requested()
 
 const ACCENT: Color = Color(0.45, 0.95, 0.98)
 const SOFT: Color = Color(0.72, 0.82, 0.92)
+## The design width the HUD is laid out against. The canvas grows with the aspect
+## ratio (project.godot's "expand"), so anything that belongs on the right edge has to
+## be anchored to the right edge - on a 2:1 phone the canvas is 1560 wide, not 1280.
+const DESIGN_SIZE: Vector2 = Vector2(1280.0, 720.0)
 const HEALTH_BAR_SIZE: Vector2 = Vector2(220.0, 14.0)
 const XP_BAR_SIZE: Vector2 = Vector2(200.0, 8.0)
 const BOSS_BAR_SIZE: Vector2 = Vector2(420.0, 14.0)
+## Left edge of the centred boss bar, in offset-from-centre terms.
+const BOSS_BAR_LEFT: float = 430.0 - 640.0
 const CARD_SIZE: Vector2 = Vector2(320.0, 232.0)
 const CARD_GAP: float = 34.0
 
@@ -133,7 +139,7 @@ func _ready() -> void:
 	_weapon_back = ColorRect.new()
 	_weapon_back.color = Color(0.05, 0.14, 0.2, 0.82)
 	_weapon_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(
+	_place_right(
 		_weapon_back,
 		WEAPON_CHIP_RECT.position.x,
 		WEAPON_CHIP_RECT.position.y,
@@ -143,7 +149,7 @@ func _ready() -> void:
 	root.add_child(_weapon_back)
 
 	_weapon_label = _make_label(22, ACCENT)
-	_place(
+	_place_right(
 		_weapon_label,
 		WEAPON_CHIP_RECT.position.x + 8.0,
 		WEAPON_CHIP_RECT.position.y,
@@ -157,7 +163,7 @@ func _ready() -> void:
 	_dash_back = ColorRect.new()
 	_dash_back.color = Color(0.05, 0.14, 0.2, 0.82)
 	_dash_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(
+	_place_right(
 		_dash_back,
 		DASH_CHIP_RECT.position.x,
 		DASH_CHIP_RECT.position.y,
@@ -167,7 +173,7 @@ func _ready() -> void:
 	root.add_child(_dash_back)
 
 	_dash_label = _make_label(22, ACCENT)
-	_place(
+	_place_right(
 		_dash_label,
 		DASH_CHIP_RECT.position.x + 8.0,
 		DASH_CHIP_RECT.position.y,
@@ -180,24 +186,28 @@ func _ready() -> void:
 
 	# The touch sticks are the last node in the scene, so they see a touch first.
 	# Telling them which rects belong to the HUD is what lets a thumb press these
-	# chips instead of grabbing an aim stick.
-	TouchSticks.reserved_rects = [WEAPON_CHIP_RECT, DASH_CHIP_RECT]
+	# chips instead of grabbing an aim stick. They are anchored to the right edge, so
+	# their real position depends on how wide the canvas is: recompute on resize.
+	_refresh_reserved_rects()
+	var viewport := get_viewport()
+	if viewport != null and not viewport.size_changed.is_connected(_refresh_reserved_rects):
+		viewport.size_changed.connect(_refresh_reserved_rects)
 
 	_boss_label = _make_label(20, Color(1.0, 0.62, 0.66))
-	_place(_boss_label, 430.0, 16.0, 850.0, 44.0)
+	_place_centre(_boss_label, 430.0, 16.0, 850.0, 44.0)
 	_boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(_boss_label)
 
 	_boss_back = ColorRect.new()
 	_boss_back.color = Color(0.05, 0.02, 0.05, 0.8)
 	_boss_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(_boss_back, 430.0, 46.0, 850.0, 60.0)
+	_place_centre(_boss_back, 430.0, 46.0, 850.0, 60.0)
 	root.add_child(_boss_back)
 
 	_boss_fill = ColorRect.new()
 	_boss_fill.color = Color(1.0, 0.3, 0.42)
 	_boss_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(_boss_fill, 430.0, 46.0, 430.0 + BOSS_BAR_SIZE.x, 60.0)
+	_place_centre(_boss_fill, 430.0, 46.0, 430.0 + BOSS_BAR_SIZE.x, 60.0)
 	root.add_child(_boss_fill)
 	hide_boss()
 
@@ -308,7 +318,7 @@ func update_boss(title: String, health: int, max_health: int) -> void:
 	_boss_back.visible = true
 	_boss_fill.visible = true
 	var ratio := clampf(float(health) / float(maxi(max_health, 1)), 0.0, 1.0)
-	_boss_fill.offset_right = 430.0 + BOSS_BAR_SIZE.x * ratio
+	_boss_fill.offset_right = BOSS_BAR_LEFT + BOSS_BAR_SIZE.x * ratio
 
 
 func hide_boss() -> void:
@@ -417,6 +427,42 @@ func _place(control: Control, left: float, top: float, right: float, bottom: flo
 	control.offset_top = top
 	control.offset_right = right
 	control.offset_bottom = bottom
+
+
+## Pins a control to the right edge of the screen, keeping the design-space margin.
+## The HUD's chips live in the top-right corner, and "the right edge" is not x=1280
+## on a phone: the canvas grows with the aspect ratio.
+func _place_right(control: Control, left: float, top: float, right: float, bottom: float) -> void:
+	control.anchor_left = 1.0
+	control.anchor_right = 1.0
+	control.offset_left = left - DESIGN_SIZE.x
+	control.offset_top = top
+	control.offset_right = right - DESIGN_SIZE.x
+	control.offset_bottom = bottom
+
+
+## Pins a control to the horizontal centre of the screen (the boss bar).
+func _place_centre(control: Control, left: float, top: float, right: float, bottom: float) -> void:
+	control.anchor_left = 0.5
+	control.anchor_right = 0.5
+	control.offset_left = left - DESIGN_SIZE.x * 0.5
+	control.offset_top = top
+	control.offset_right = right - DESIGN_SIZE.x * 0.5
+	control.offset_bottom = bottom
+
+
+## Recomputes the rectangles the touch sticks must leave alone. The chips move with
+## the viewport (they are anchored to the right edge), so the reserved rects move too.
+func _refresh_reserved_rects() -> void:
+	var bounds := DESIGN_SIZE
+	var viewport := get_viewport()
+	if viewport != null:
+		bounds = viewport.get_visible_rect().size
+	var extra := bounds.x - DESIGN_SIZE.x
+	TouchSticks.reserved_rects = [
+		Rect2(WEAPON_CHIP_RECT.position + Vector2(extra, 0.0), WEAPON_CHIP_RECT.size),
+		Rect2(DASH_CHIP_RECT.position + Vector2(extra, 0.0), DASH_CHIP_RECT.size),
+	]
 
 
 
@@ -610,10 +656,10 @@ func _play_input(event: InputEvent) -> void:
 		var touch := event as InputEventScreenTouch
 		if not touch.pressed:
 			return
-		if WEAPON_CHIP_RECT.has_point(touch.position):
+		if _chip_at(touch.position) == 1:
 			weapon_cycled.emit()
 			get_viewport().set_input_as_handled()
-		elif DASH_CHIP_RECT.has_point(touch.position):
+		elif _chip_at(touch.position) == 2:
 			dash_requested.emit()
 			get_viewport().set_input_as_handled()
 		return
@@ -622,10 +668,10 @@ func _play_input(event: InputEvent) -> void:
 		if not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
 			return
 		var at := get_viewport().get_mouse_position()
-		if WEAPON_CHIP_RECT.has_point(at):
+		if _chip_at(at) == 1:
 			weapon_cycled.emit()
 			get_viewport().set_input_as_handled()
-		elif DASH_CHIP_RECT.has_point(at):
+		elif _chip_at(at) == 2:
 			dash_requested.emit()
 			get_viewport().set_input_as_handled()
 		return
@@ -650,6 +696,17 @@ func _play_input(event: InputEvent) -> void:
 		elif key.keycode == KEY_SPACE or key.keycode == KEY_SHIFT:
 			dash_requested.emit()
 			get_viewport().set_input_as_handled()
+
+
+## Which chip a canvas-space point landed on: 1 the weapon chip, 2 the dash chip,
+## 0 nothing. The chips are anchored to the right edge, so their real rectangles come
+## from the nodes rather than from the design-space constants.
+func _chip_at(point: Vector2) -> int:
+	if _weapon_back != null and _weapon_back.get_global_rect().has_point(point):
+		return 1
+	if _dash_back != null and _dash_back.get_global_rect().has_point(point):
+		return 2
+	return 0
 
 
 func _handle_key(keycode: Key) -> bool:

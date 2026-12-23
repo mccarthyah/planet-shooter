@@ -51,6 +51,13 @@ so the web build stays small):
 Everything else in the game is still procedural — the planet, the rocks, the ships and the HUD use
 no imported art — so this is the only image data in the build.
 
+The whole menu — splash logos, title, panel and buttons — is laid out on a 1280×720 board that is
+centred in the viewport, not pinned to the top-left of the design space. That matters on a phone:
+the project stretches with `expand`, so a 2:1 screen has a 1560-wide canvas, and anything anchored
+to the left edge slides off-centre. The HUD gets the same treatment from the other side — its weapon
+and dash chips are anchored to the right edge, the boss bar to the centre, and the rectangles they
+reserve for the touch sticks are recomputed when the window resizes.
+
 CONTROLS and CREDITS open a card over the menu (tap outside it, or press Escape, to close). The
 menu is the only thing that runs before PLAY: the world is built and visible, but nothing
 simulates and nothing spawns until the run is handed over (`Game.begin_run()`), which is also what

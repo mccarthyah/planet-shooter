@@ -83,6 +83,9 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if not visible:
+		# Hidden while the front-end menu is up: nothing to steer yet.
+		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.pressed:

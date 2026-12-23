@@ -66,6 +66,10 @@ const MORPH_TIME: float = 0.85
 
 var _root: Control
 var _veil: ColorRect
+## The 1280x720 board the menu is laid out on, centred in the viewport.
+var _stage: Control
+## The overlay's full-screen scrim, and the board its card sits on.
+var _dim: ColorRect
 var _veloce: TextureRect
 var _title: TextureRect
 var _panel: NinePatchRect
@@ -140,6 +144,7 @@ func dismiss() -> void:
 		return
 	_dismissed = true
 	_overlay.visible = false
+	_dim.visible = false
 	_overlay_open = false
 	if _fade != null and _fade.is_valid():
 		_fade.kill()
@@ -184,7 +189,7 @@ func _input(event: InputEvent) -> void:
 			skip_intro()
 			get_viewport().set_input_as_handled()
 			return
-		if _overlay_open and not OVERLAY_PANEL.has_point(touch.position):
+		if _overlay_open and not OVERLAY_PANEL.has_point(touch.position - _overlay.global_position):
 			close_overlay()
 			get_viewport().set_input_as_handled()
 
@@ -227,6 +232,7 @@ whatever you can carry.""",
 func close_overlay() -> void:
 	_overlay_open = false
 	_overlay.visible = false
+	_dim.visible = false
 
 
 func _show_overlay(title: String, body: String, with_logo: bool) -> void:
@@ -245,6 +251,7 @@ func _show_overlay(title: String, body: String, with_logo: bool) -> void:
 		)
 	)
 	_overlay.visible = true
+	_dim.visible = true
 	_overlay_open = true
 	_overlay_panel.modulate.a = 0.0
 	set_overlay_alpha(0.0)
@@ -254,6 +261,7 @@ func _show_overlay(title: String, body: String, with_logo: bool) -> void:
 
 ## Fades the whole overlay in without popping.
 func set_overlay_alpha(value: float) -> void:
+	_dim.modulate.a = value
 	_overlay_panel.modulate.a = value
 	for child in _overlay.get_children():
 		if child == _overlay_panel:
@@ -344,12 +352,23 @@ func _build() -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_root)
 
+	# The sheet itself covers the whole screen, whatever its aspect ratio.
 	_veil = ColorRect.new()
 	_veil.name = "Veil"
 	_veil.color = Color(0.004, 0.008, 0.02, 1.0)
 	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_veil)
-	_place(_veil, Rect2(Vector2.ZERO, DESIGN_SIZE))
+	_fill(_veil)
+
+	# Everything else is written in design coordinates on a 1280x720 board that sits
+	# in the middle of the viewport. Phones are 2:1 and wider, and with the canvas
+	# growing with the aspect (project.godot's "expand") anything pinned to the left
+	# edge ends up shoved off-centre - which is exactly what the board prevents.
+	_stage = Control.new()
+	_stage.name = "Stage"
+	_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_centre_board(_stage)
+	_root.add_child(_stage)
 
 	_panel = NinePatchRect.new()
 	_panel.name = "MenuPanel"
@@ -361,25 +380,33 @@ func _build() -> void:
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.modulate.a = 0.0
 	_panel.visible = false
-	_root.add_child(_panel)
+	_stage.add_child(_panel)
 	_place(_panel, PANEL_RECT)
 
-	_play_button = _make_button("PLAY", BUTTON_GREEN_TEXTURE, ICON_PLAY_TEXTURE, 0, 36)
+	_play_button = _make_button("PLAY", BUTTON_GREEN_TEXTURE, ICON_PLAY_TEXTURE, 36)
+	_stage.add_child(_play_button)
+	_place(_play_button, _button_rect(0))
 	_play_button.pressed.connect(press_play)
-	_controls_button = _make_button("CONTROLS", BUTTON_BLUE_TEXTURE, ICON_INFO_TEXTURE, 1, 30)
+
+	_controls_button = _make_button("CONTROLS", BUTTON_BLUE_TEXTURE, ICON_INFO_TEXTURE, 30)
+	_stage.add_child(_controls_button)
+	_place(_controls_button, _button_rect(1))
 	_controls_button.pressed.connect(open_controls)
-	_credits_button = _make_button("CREDITS", BUTTON_BLUE_TEXTURE, ICON_TROPHY_TEXTURE, 2, 30)
+
+	_credits_button = _make_button("CREDITS", BUTTON_BLUE_TEXTURE, ICON_TROPHY_TEXTURE, 30)
+	_stage.add_child(_credits_button)
+	_place(_credits_button, _button_rect(2))
 	_credits_button.pressed.connect(open_credits)
 
 	_title = _make_texture(TITLE_TEXTURE)
-	_root.add_child(_title)
+	_stage.add_child(_title)
 	_place(_title, VELOCE_SPLASH)
 	_title.pivot_offset = LOGO_SPLASH.size * 0.5
 	_title.modulate.a = 0.0
 	_title.visible = false
 
 	_veloce = _make_texture(VELOCE_TEXTURE)
-	_root.add_child(_veloce)
+	_stage.add_child(_veloce)
 	_place(_veloce, VELOCE_SPLASH)
 	_veloce.modulate.a = 0.0
 
@@ -387,25 +414,28 @@ func _build() -> void:
 	_hint.text = "ENTER OR TAP PLAY TO DEPLOY"
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.modulate.a = 0.0
-	_root.add_child(_hint)
+	_stage.add_child(_hint)
 	_place(_hint, Rect2(0.0, 694.0, DESIGN_SIZE.x, 24.0))
 
 	_build_overlay()
 
 
 func _build_overlay() -> void:
+	# The scrim covers the screen; the card sits on its own centred board.
+	_dim = ColorRect.new()
+	_dim.name = "Dim"
+	_dim.color = Color(0.0, 0.01, 0.03, 0.78)
+	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dim.visible = false
+	_root.add_child(_dim)
+	_fill(_dim)
+
 	_overlay = Control.new()
 	_overlay.name = "Overlay"
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_centre_board(_overlay)
 	_overlay.visible = false
 	_root.add_child(_overlay)
-
-	var dim := ColorRect.new()
-	dim.color = Color(0.0, 0.01, 0.03, 0.78)
-	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overlay.add_child(dim)
-	_place(dim, Rect2(Vector2.ZERO, DESIGN_SIZE))
 
 	_overlay_panel = NinePatchRect.new()
 	_overlay_panel.texture = PANEL_TEXTURE
@@ -438,19 +468,26 @@ func _build_overlay() -> void:
 		Rect2(OVERLAY_PANEL.position.x + 30.0, 282.0, OVERLAY_PANEL.size.x - 60.0, 246.0)
 	)
 
-	_back_button = _make_button("BACK", BUTTON_BLUE_TEXTURE, null, 0, 26)
-	_back_button.pressed.connect(close_overlay)
-	# The back button lives inside the overlay, so it needs its own placement.
+	_back_button = _make_button("BACK", BUTTON_BLUE_TEXTURE, null, 26)
+	_back_button.disabled = false
 	_overlay.add_child(_back_button)
 	_place(
 		_back_button,
 		Rect2(OVERLAY_PANEL.position.x + 160.0, OVERLAY_PANEL.end.y - 94.0, 380.0, 76.0)
 	)
+	_back_button.pressed.connect(close_overlay)
 
 
-func _make_button(
-	text: String, frame: Texture2D, icon: Texture2D, index: int, font_size: int
-) -> Button:
+func _button_rect(index: int) -> Rect2:
+	return Rect2(
+		(DESIGN_SIZE.x - BUTTON_WIDTH) * 0.5,
+		BUTTON_TOP + BUTTON_PITCH * float(index),
+		BUTTON_WIDTH,
+		BUTTON_HEIGHT
+	)
+
+
+func _make_button(text: String, frame: Texture2D, icon: Texture2D, font_size: int) -> Button:
 	var button := Button.new()
 	button.name = text.capitalize()
 	button.text = text
@@ -467,18 +504,6 @@ func _make_button(
 	button.add_theme_stylebox_override("pressed", _make_style(frame, 0.82))
 	button.add_theme_stylebox_override("disabled", _make_style(frame, 0.9))
 	button.add_theme_stylebox_override("focus", _make_style(frame, 1.0))
-	_root.add_child(button)
-	if text != "BACK":
-		var y := BUTTON_TOP + BUTTON_PITCH * float(index)
-		_place(
-			button,
-			Rect2(
-				(DESIGN_SIZE.x - BUTTON_WIDTH) * 0.5,
-				y,
-				BUTTON_WIDTH,
-				BUTTON_HEIGHT
-			)
-		)
 	if icon != null:
 		var picture := TextureRect.new()
 		picture.texture = icon
@@ -521,6 +546,33 @@ func _make_label(font_size: int, color: Color) -> Label:
 	label.add_theme_constant_override("shadow_offset_y", 2)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return label
+
+
+## Stretches a control over the whole viewport: the veil and the overlay's scrim.
+func _fill(control: Control) -> void:
+	control.anchor_left = 0.0
+	control.anchor_top = 0.0
+	control.anchor_right = 1.0
+	control.anchor_bottom = 1.0
+	control.offset_left = 0.0
+	control.offset_top = 0.0
+	control.offset_right = 0.0
+	control.offset_bottom = 0.0
+
+
+## Keeps a 1280x720 board centred in the viewport. The children of that board are then
+## written in plain design coordinates and still land in the middle of a 2:1 phone
+## screen - which is the whole point: the canvas grows with the aspect ratio, so
+## anything pinned to the left edge drifts off-centre on a wide device.
+func _centre_board(board: Control) -> void:
+	board.anchor_left = 0.5
+	board.anchor_top = 0.5
+	board.anchor_right = 0.5
+	board.anchor_bottom = 0.5
+	board.offset_left = -DESIGN_SIZE.x * 0.5
+	board.offset_top = -DESIGN_SIZE.y * 0.5
+	board.offset_right = DESIGN_SIZE.x * 0.5
+	board.offset_bottom = DESIGN_SIZE.y * 0.5
 
 
 func _place(control: Control, rect: Rect2) -> void:

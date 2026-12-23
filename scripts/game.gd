@@ -154,6 +154,7 @@ var _boss: Boss = null
 var _rng := RandomNumberGenerator.new()
 @onready var _frontend: Frontend = get_node_or_null("Frontend") as Frontend
 @onready var _backdrop: Node3D = get_node_or_null("Starfield") as Node3D
+@onready var _sticks: Control = get_node_or_null("TouchSticks") as Control
 
 var _score: int = 0
 var _wave: int = 1
@@ -191,8 +192,11 @@ func _ready() -> void:
 
 	if _frontend != null:
 		_frontend.play_pressed.connect(begin_run)
-		# The menu opens on the wide establishing shot rather than on the ship.
+		# The menu opens on the wide establishing shot rather than on the ship, and
+		# without the thumbs' sticks on screen: they are for flying, not for a menu.
 		_camera_rig.set_reveal(1.0, true)
+		if _sticks != null:
+			_sticks.visible = false
 	_hud.visible = false
 	_start_run()
 
@@ -207,6 +211,8 @@ func begin_run() -> void:
 	_accumulator = 0.0
 	# Swing down out of the establishing shot onto the ship.
 	_camera_rig.set_reveal(0.0)
+	if _sticks != null:
+		_sticks.visible = true
 	if _frontend != null:
 		_frontend.dismiss()
 

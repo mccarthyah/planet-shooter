@@ -1133,6 +1133,19 @@ func _frontend_checks() -> void:
 		and Frontend.ICON_PLAY_TEXTURE != null
 	)
 	_check("the menu draws over the HUD", frontend.layer > _hud.layer)
+	# A phone is 2:1 or wider and the canvas grows with the aspect, so the menu has to
+	# be centred rather than pinned to the left edge of a 1280-wide design.
+	var stage := frontend.get("_stage") as Control
+	_check(
+		"the menu sits on a centred board",
+		stage != null
+		and stage.anchor_left == 0.5
+		and stage.anchor_right == 0.5
+		and stage.anchor_top == 0.5
+		and stage.anchor_bottom == 0.5
+	)
+	var sticks := _game.get_node_or_null("TouchSticks") as Control
+	_check("the sticks stay off the menu", sticks != null and not sticks.visible)
 	_check("the intro is playing at boot", not frontend.is_menu_ready())
 	_check(
 		"the menu opens on the establishing shot",
@@ -1158,6 +1171,17 @@ func _frontend_checks() -> void:
 	_check("the menu leaves the sky on show behind it", veil != null and not veil.visible)
 	frontend.press_play()
 	_check("play hands the game over", not _game.is_menu_open() and _hud.visible)
+	_check("the sticks come back with the run", sticks != null and sticks.visible)
+	# The HUD's chips belong in the top-right corner of whatever screen it is on.
+	var weapon_chip := _hud.get("_weapon_back") as ColorRect
+	var boss_bar := _hud.get("_boss_back") as ColorRect
+	_check(
+		"the HUD corners follow the screen edges",
+		weapon_chip != null
+		and weapon_chip.anchor_left == 1.0
+		and boss_bar != null
+		and boss_bar.anchor_left == 0.5
+	)
 
 
 ## The dash: a burst of speed with a window of invulnerability, and a cooldown that

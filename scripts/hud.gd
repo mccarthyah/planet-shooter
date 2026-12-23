@@ -15,6 +15,8 @@ extends CanvasLayer
 signal upgrade_chosen(index: int)
 ## The weapon chip was tapped (or Q/E pressed) during play.
 signal weapon_cycled()
+## The dash chip was tapped (or Space/Shift pressed) during play.
+signal dash_requested()
 
 const ACCENT: Color = Color(0.45, 0.95, 0.98)
 const SOFT: Color = Color(0.72, 0.82, 0.92)
@@ -26,8 +28,10 @@ const CARD_GAP: float = 34.0
 
 const HINT_DESKTOP: String = "Left stick / WASD: run    Right stick / arrows: aim & fire    Mouse + LMB: aim & fire    Q/E: swap weapon"
 const HINT_TOUCH: String = "Left thumb: run    Right thumb: aim & fire    Tap the weapon chip to swap    Tap: restart"
-## The weapon chip, in the top-right corner where nothing else lives.
+## The two action chips, in the top-right corner where nothing else lives. They are
+## deliberately large: they have to be tappable with a thumb that is already busy.
 const WEAPON_CHIP_RECT: Rect2 = Rect2(1010.0, 16.0, 242.0, 58.0)
+const DASH_CHIP_RECT: Rect2 = Rect2(1010.0, 82.0, 242.0, 58.0)
 
 var _score_label: Label
 var _wave_label: Label
@@ -40,6 +44,8 @@ var _xp_fill: ColorRect
 var _trees_label: Label
 var _weapon_label: Label
 var _weapon_back: ColorRect
+var _dash_label: Label
+var _dash_back: ColorRect
 var _boss_label: Label
 var _boss_back: ColorRect
 var _boss_fill: ColorRect
@@ -148,6 +154,35 @@ func _ready() -> void:
 	_weapon_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	root.add_child(_weapon_label)
 
+	_dash_back = ColorRect.new()
+	_dash_back.color = Color(0.05, 0.14, 0.2, 0.82)
+	_dash_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(
+		_dash_back,
+		DASH_CHIP_RECT.position.x,
+		DASH_CHIP_RECT.position.y,
+		DASH_CHIP_RECT.end.x,
+		DASH_CHIP_RECT.end.y
+	)
+	root.add_child(_dash_back)
+
+	_dash_label = _make_label(22, ACCENT)
+	_place(
+		_dash_label,
+		DASH_CHIP_RECT.position.x + 8.0,
+		DASH_CHIP_RECT.position.y,
+		DASH_CHIP_RECT.end.x - 8.0,
+		DASH_CHIP_RECT.end.y
+	)
+	_dash_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_dash_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	root.add_child(_dash_label)
+
+	# The touch sticks are the last node in the scene, so they see a touch first.
+	# Telling them which rects belong to the HUD is what lets a thumb press these
+	# chips instead of grabbing an aim stick.
+	TouchSticks.reserved_rects = [WEAPON_CHIP_RECT, DASH_CHIP_RECT]
+
 	_boss_label = _make_label(20, Color(1.0, 0.62, 0.66))
 	_place(_boss_label, 430.0, 16.0, 850.0, 44.0)
 	_boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -183,6 +218,7 @@ func _ready() -> void:
 	update_progress(1, 0, 4)
 	update_trees(0, 0, 0, 0, 0)
 	update_weapon(Weapons.title(Weapons.Id.PULSE), Weapons.color(Weapons.Id.PULSE), 1, 1)
+	update_dash(true, 0.0)
 	clear_message()
 
 
@@ -218,6 +254,22 @@ func update_weapon(title: String, color: Color, index: int, count: int) -> void:
 	_weapon_label.add_theme_color_override("font_color", color)
 	if _weapon_back != null:
 		_weapon_back.color = Color(color.r * 0.18, color.g * 0.18, color.b * 0.18, 0.86)
+
+
+## Shows the dash chip: ready, or how much of the cooldown is left.
+func update_dash(ready: bool, seconds_left: float) -> void:
+	if _dash_label == null:
+		return
+	if ready:
+		_dash_label.text = "DASH  READY"
+		_dash_label.add_theme_color_override("font_color", ACCENT)
+		if _dash_back != null:
+			_dash_back.color = Color(0.05, 0.2, 0.24, 0.86)
+		return
+	_dash_label.text = "DASH  %.1fs" % maxf(seconds_left, 0.0)
+	_dash_label.add_theme_color_override("font_color", SOFT)
+	if _dash_back != null:
+		_dash_back.color = Color(0.05, 0.09, 0.12, 0.86)
 
 
 ## Refreshes the power-up line: every timed effect counts down and the shield
@@ -553,18 +605,25 @@ func _input(event: InputEvent) -> void:
 func _play_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
-		if touch.pressed and WEAPON_CHIP_RECT.has_point(touch.position):
+		if not touch.pressed:
+			return
+		if WEAPON_CHIP_RECT.has_point(touch.position):
 			weapon_cycled.emit()
+			get_viewport().set_input_as_handled()
+		elif DASH_CHIP_RECT.has_point(touch.position):
+			dash_requested.emit()
 			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
-		if (
-			mouse.pressed
-			and mouse.button_index == MOUSE_BUTTON_LEFT
-			and WEAPON_CHIP_RECT.has_point(get_viewport().get_mouse_position())
-		):
+		if not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
+			return
+		var at := get_viewport().get_mouse_position()
+		if WEAPON_CHIP_RECT.has_point(at):
 			weapon_cycled.emit()
+			get_viewport().set_input_as_handled()
+		elif DASH_CHIP_RECT.has_point(at):
+			dash_requested.emit()
 			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventJoypadButton:
@@ -574,6 +633,9 @@ func _play_input(event: InputEvent) -> void:
 		if button.button_index == JOY_BUTTON_Y or button.button_index == JOY_BUTTON_DPAD_UP:
 			weapon_cycled.emit()
 			get_viewport().set_input_as_handled()
+		elif button.button_index == JOY_BUTTON_B or button.button_index == JOY_BUTTON_X:
+			dash_requested.emit()
+			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey:
 		var key := event as InputEventKey
@@ -581,6 +643,9 @@ func _play_input(event: InputEvent) -> void:
 			return
 		if key.keycode == KEY_Q or key.keycode == KEY_E or key.keycode == KEY_TAB:
 			weapon_cycled.emit()
+			get_viewport().set_input_as_handled()
+		elif key.keycode == KEY_SPACE or key.keycode == KEY_SHIFT:
+			dash_requested.emit()
 			get_viewport().set_input_as_handled()
 
 

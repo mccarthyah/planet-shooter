@@ -14,6 +14,8 @@ extends Node3D
 ## what the player currently sees.
 
 signal fired(direction: Vector3)
+## Emitted when a dash starts, so [Game] can flash something behind the ship.
+signal dashed(direction: Vector3)
 signal health_changed(health: int, max_health: int)
 signal shield_changed(charges: int)
 signal experience_changed(experience: int, needed: int)
@@ -61,6 +63,17 @@ signal died()
 @export var max_tilt_degrees: float = 18.0
 ## How quickly the hull settles onto a slope. Purely visual, so it is smoothed.
 @export var tilt_speed: float = 12.0
+
+## --- dash -------------------------------------------------------------------
+## How far a dash carries the ship, and how long it takes: a burst of roughly twice
+## the running speed, which is enough to break out of a closing ring.
+@export var dash_distance: float = 3.2
+@export var dash_duration: float = 0.18
+## Seconds before another dash is available.
+@export var dash_cooldown: float = 2.4
+## How long the dash makes the ship untouchable. The point of the move is that it
+## is the answer to being boxed in, so it has to shrug off the bites it flies past.
+@export var dash_invulnerability: float = 0.32
 
 ## Where the player sits on the planet (unit vector, planet centre -> player).
 var surface_dir: Vector3 = Vector3.UP
@@ -164,6 +177,9 @@ func reset(spawn_dir: Vector3, planet_radius: float) -> void:
 	gilded = false
 	weapon = Weapons.Id.PULSE
 	unlocked_weapons = [Weapons.Id.PULSE]
+	dash_time_left = 0.0
+	dash_cooldown_left = 0.0
+	_dash_heading = Vector3.ZERO
 	_regen_timer = 0.0
 	_is_moving = false
 	move_speed = _base_move_speed
@@ -198,6 +214,7 @@ func step(delta: float) -> void:
 
 	_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
 	_invulnerability = maxf(0.0, _invulnerability - delta)
+	dash_cooldown_left = maxf(0.0, dash_cooldown_left - delta)
 	rapid_fire_time = maxf(0.0, rapid_fire_time - delta)
 	_update_invulnerability_blink(delta)
 	_is_moving = false
@@ -278,6 +295,44 @@ func equip_weapon(id: int) -> bool:
 func cycle_weapon() -> int:
 	weapon = Weapons.next_unlocked(weapon, unlocked_weapons)
 	return weapon
+
+
+## Seconds still left on the dash cooldown (0 when it is ready).
+var dash_cooldown_left: float = 0.0
+## Seconds still left of the dash itself (0 when not dashing).
+var dash_time_left: float = 0.0
+
+var _dash_heading: Vector3 = Vector3.ZERO
+
+
+## True when a dash can be started right now.
+func can_dash() -> bool:
+	return not is_dead and dash_cooldown_left <= 0.0 and dash_time_left <= 0.0
+
+
+## Starts a dash in the direction the ship is already trying to go (or the way it
+## is facing when standing still). Returns false when it is still cooling down.
+func start_dash() -> bool:
+	if not can_dash():
+		return false
+	var heading := _move_heading
+	if heading.length_squared() < 0.000001:
+		heading = facing
+	heading = SphereMath.project_tangent(heading, surface_dir)
+	if heading.length_squared() < 0.000001:
+		heading = SphereMath.tangent_hint(surface_dir)
+	_dash_heading = heading.normalized()
+	dash_time_left = maxf(dash_duration, 0.02)
+	dash_cooldown_left = maxf(dash_cooldown, dash_duration)
+	_invulnerability = maxf(_invulnerability, dash_invulnerability)
+	facing = _dash_heading
+	dashed.emit(_dash_heading)
+	return true
+
+
+## True while the dashing part of the move is running (the invulnerable bit).
+func is_dashing() -> bool:
+	return dash_time_left > 0.0
 
 
 ## The weapon in hand, for anything that only wants to know the name.
@@ -505,6 +560,11 @@ func _mouse_aim(camera: Camera3D) -> Vector3:
 
 
 func _move(delta: float, move_input: Vector2, cam_up: Vector3, cam_right: Vector3) -> void:
+	# A dash overrides the stick: it keeps going in the direction it was started in
+	# even if you let go (or steer), so the move lands where it was pointed.
+	if dash_time_left > 0.0:
+		_dash_move(delta)
+		return
 	if move_input.length_squared() < 0.02:
 		return
 	var raw := cam_right * move_input.x - cam_up * move_input.y
@@ -517,6 +577,16 @@ func _move(delta: float, move_input: Vector2, cam_up: Vector3, cam_right: Vector
 	# Distance travelled / radius = angle swept along the great circle.
 	var angle := move_speed * delta / maxf(radius, 1.0)
 	surface_dir = SphereMath.advance_dir(surface_dir, heading, angle)
+
+
+func _dash_move(delta: float) -> void:
+	dash_time_left = maxf(0.0, dash_time_left - delta)
+	_is_moving = true
+	_move_heading = _dash_heading
+	var speed := dash_distance / maxf(dash_duration, 0.02)
+	surface_dir = SphereMath.advance_dir(
+		surface_dir, _dash_heading, speed * delta / maxf(radius, 1.0)
+	)
 
 
 func _update_regen(delta: float) -> void:

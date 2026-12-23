@@ -187,6 +187,8 @@ func step(delta: float, target_dir: Vector3, push: Vector3 = Vector3.ZERO) -> vo
 	elif kind == Kind.CHARGER:
 		move = _charge_move(towards, distance, delta)
 
+	move = _steer_around_terrain(move, towards, delta)
+
 	var combined := move + push
 	if combined.length_squared() > 0.000001:
 		heading = combined.normalized()
@@ -199,6 +201,14 @@ func step(delta: float, target_dir: Vector3, push: Vector3 = Vector3.ZERO) -> vo
 ## The height field this actor walks on. [Game] hands it over when it spawns one,
 ## and every transform is placed on top of whatever the ground is doing there.
 var terrain: Terrain = null
+
+## How long a body that ran into a hillside keeps following its foot instead of
+## pressing into it. Re-planned when it runs out, so it still takes the shortest
+## way round once the mountain is behind it.
+@export var avoid_hold: float = 0.9
+
+var _avoid_left: float = 0.0
+var _avoid_side: Vector3 = Vector3.ZERO
 
 
 ## Ground height under the actor right now (0 when no terrain is attached, which
@@ -213,6 +223,53 @@ func ground_height() -> float:
 ## of it, or the downhill/growing part of the model clips into a hillside.
 func hull_radius() -> float:
 	return body_radius
+
+
+## Walks around a mountain instead of into it.
+##
+## Direct pursuit is not pathfinding: a grunt that runs at the player from behind a
+## mountain would spend the whole wave pressed against the slope. When the ground a
+## step ahead is too steep, this turns the heading along the contour - the same
+## slide the movement resolver does, but chosen deliberately and held for a moment,
+## so the body follows the foot of the mountain round to the player.
+##
+## The expensive footprint test only runs near a hillside: on open ground a single
+## slope sample answers it, which matters with dozens of bodies alive.
+func _steer_around_terrain(move: Vector3, towards: Vector3, delta: float) -> Vector3:
+	if terrain == null:
+		return move
+	if _avoid_left > 0.0:
+		_avoid_left = maxf(0.0, _avoid_left - delta)
+		if _avoid_side != Vector3.ZERO:
+			return _avoid_side
+		return move
+	if terrain.slope_at(surface_dir) < 0.4:
+		return move
+	var wish := move
+	if wish.length_squared() < 0.000001:
+		wish = towards
+	if wish.length_squared() < 0.000001:
+		return move
+	var probe := SphereMath.advance_dir(
+		surface_dir, wish.normalized(), 1.0 / maxf(radius, 1.0)
+	)
+	if not terrain.too_steep_between(surface_dir, probe, hull_radius()):
+		return move
+	var uphill := terrain.gradient_at(surface_dir)
+	if uphill.length_squared() < 0.000001:
+		return move
+	var across := uphill.normalized().cross(surface_dir)
+	if across.length_squared() < 0.000001:
+		return move
+	across = across.normalized()
+	# Follow the contour on the side the player is on: that is what turns "stuck
+	# against the mountain" into "running round it".
+	var reference := towards if towards.length_squared() > 0.000001 else wish
+	if across.dot(reference) < 0.0:
+		across = -across
+	_avoid_side = across
+	_avoid_left = maxf(avoid_hold, 0.1)
+	return across
 
 
 ## Drops the body at [param dir] without moving it along its own heading - used

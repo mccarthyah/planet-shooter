@@ -33,6 +33,7 @@ every push).
 | Run | Left stick | `WASD` | Left thumb (anywhere on the left half) |
 | Aim (fires automatically while aiming) | Right stick | Arrow keys | Right thumb (anywhere on the right half) |
 | Aim + fire | — | Point with the mouse, hold **left button** | — |
+| Dash (short burst, briefly invulnerable) | **B** or **X** | `Space` or `Shift` | Tap the dash chip, top right |
 | Swap weapon | **Y** or d-pad up | `Q` / `E` / `Tab` | Tap the weapon chip, top right |
 | Restart after game over | **Start** or **A** | `R` or `Enter` | Tap the screen |
 
@@ -43,6 +44,17 @@ gamepad actions by `TwinStickInput`, which means all three input methods stay li
 
 Enemies spawn just beyond the horizon and come for you. Each hit squashes them and twelve kills
 starts the next wave; touching an enemy costs one of your five hearts.
+
+## The dash
+
+`Space` / `Shift`, gamepad **B** or **X**, or the dash chip in the top-right corner: the ship
+bursts about 3.2 units in the direction it is already heading (`dash_distance` over
+`dash_duration` 0.18 s - roughly twice its running speed), and is untouchable for
+`dash_invulnerability` (0.32 s). Then `dash_cooldown` (2.4 s) has to tick down, and the chip shows
+how long is left. The dash still respects the terrain: it is resolved by the same
+`Terrain.resolve_move()` as running, so dashing at a mountain stops you against it instead of
+through it. It is the answer to being boxed in by a swarm - and to an enemy ring closing on a
+narrow ridge.
 
 ## The arsenal
 
@@ -108,6 +120,12 @@ same field — so the hills you see are exactly the hills everything collides wi
 * **Bullets skim the ground and cliffs stop them.** Shots follow the relief too, so gentle hills
   never eat them, but a face steeper than `bullet_cliff_slope` stops a shot dead. High ground is
   real cover, for both sides.
+* **Enemies walk round mountains, not into them.** Direct pursuit is not pathfinding, so a grunt
+  that wants to go through a mountain would spend the wave pressed against it. When the ground a
+  step ahead is too steep, `Enemy._steer_around_terrain()` turns the heading along the contour, on
+  the side the player is on, and holds that side for `avoid_hold` (0.9 s) before planning again.
+  The expensive footprint test only runs near a hillside - open ground is answered by one slope
+  sample - which keeps dozens of bodies affordable.
 * **Rocks are props on top of it.** Nine outcrops stand on the terrain (only where the ground is
   gentle enough to stand next to), each with a glowing crystal tip, and they still block bodies
   and bullets exactly as before.
@@ -209,6 +227,7 @@ cheap, deterministic, and impossible to fall off.
 | Piece | What it does |
 | --- | --- |
 | `scripts/sphere_math.gd` | The maths: tangent projection, exact great-circle steps, swept-arc distance, parallel transport, building the up/forward basis, random bearings. |
+| `scripts/touch_sticks.gd` | The twin-stick widget. It is the last node in the scene, so it sees every touch first; `reserved_rects` (published by the HUD) is what stops it swallowing a thumb that lands on the weapon or dash chip. |
 | `scripts/weapons.gd` | The arsenal as data: name, rate, damage, pierce, splash, arc height and the two terrain flags, plus the mine timing constants and the unlock/cycle rules. |
 | `scripts/mine.gd` | The proximity mine: placed on the surface, arms after a moment, blinks faster as it waits, and hurts everything within its blast. |
 | `scripts/terrain.gd` | The relief and the props: `height_at()` / `slope_at()` from a sum of Gaussians, the displaced planet mesh, the seeded rock layout, and the collision queries — `support_height()` / `resting_height()` (the ground under a whole hull, not a point), `resolve_move()` (push out of rocks, refuse or slide on steep ground, judged on the hull), `blocks_arc()` and `blocks_bullet_path()` for shots, `free_dir()` for spawns. |
@@ -253,14 +272,18 @@ All of these are exported, so you can change them in the Inspector or in code:
   `valley_count` and their heights/widths), passability (`max_walk_slope`, `bullet_cliff_slope`),
   the props (`rock_count`, `rock_radius_min/max`, `rock_gap`), hull clearance
   (`hull_sample_spacing`, `hull_max_samples`, `hull_clearance`), `spawn_clearance`, `layout_seed`
-  and the mesh resolution (`mesh_columns`, `mesh_rows`). Change the seed for a different planet;
+  and the mesh resolution (`mesh_columns`, `mesh_rows`). `free_dir()` is the spawn validator: it
+  pushes a candidate out of rocks, then walks it downhill until the ground is gentle, and finally
+  spirals outwards as a last resort - the self-test checks 240 of them. `Enemy.avoid_hold` is how
+  long a body keeps walking around a mountain before re-planning. Change the seed for a different planet;
   raise `max_walk_slope` above the mountains' slope to make everything walkable.
 * `Weapons` — `SPECS` in `scripts/weapons.gd` is the whole arsenal: one row per weapon (rate,
   damage, pierce, splash, lob, speed, lifetime, `rocks` / `cliffs`), plus `MINE_*` for the traps.
 * `Player` — speed, turn speed, fire rate, health, invulnerability, rapid-fire strength and
   duration, shield charges, regeneration interval, slipstream bonus, and how big the ship is on
   the ground (`body_radius` for pushing out of rocks, `hull_footprint` for terrain clearance) plus
-  how much it tilts onto a slope (`tilt_amount`, `max_tilt_degrees`, `tilt_speed`).
+  how much it tilts onto a slope (`tilt_amount`, `max_tilt_degrees`, `tilt_speed`) and the dash
+  (`dash_distance`, `dash_duration`, `dash_cooldown`, `dash_invulnerability`).
 * `Game` — experience per kill, the spread angle, and the impact-pulse radius and distance.
 * `Enemy` — speed, health, contact damage, elite size and elite speed penalty.
 * `ChaseCamera` — height and smoothing.

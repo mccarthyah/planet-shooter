@@ -670,6 +670,9 @@ func _terrain_checks() -> void:
 	_relief_checks(terrain)
 	_hull_checks(terrain)
 	_arsenal_checks(terrain)
+	_dash_checks()
+	_navigation_checks(terrain)
+	_spawn_checks(terrain)
 	_check("the player starts outside every rock", not terrain.overlaps(Vector3.UP, _player.body_radius))
 
 	if rocks.is_empty():
@@ -1095,6 +1098,103 @@ func _arsenal_checks(terrain: Terrain) -> void:
 		"a restart puts the pulse cannon back in hand",
 		_player.weapon == Weapons.Id.PULSE and _player.unlocked_weapons.size() == 1
 	)
+
+
+## The dash: a burst of speed with a window of invulnerability, and a cooldown that
+## the HUD reads.
+func _dash_checks() -> void:
+	_player.reset(Vector3.UP, _game.planet_radius)
+	_check("the dash starts ready", _player.can_dash())
+	_check("starting a dash works", _player.start_dash())
+	_check("a dash is in progress", _player.is_dashing())
+	_check("a dash goes on cooldown", not _player.can_dash() and _player.dash_cooldown_left > 0.0)
+	_check("a dash cannot be spammed", not _player.start_dash())
+
+	# It actually carries the ship: well past a frame of running.
+	var before := _player.surface_dir
+	_player.call("_move", 0.05, Vector2.ZERO, Vector3.FORWARD, Vector3.RIGHT)
+	var travelled := before.angle_to(_player.surface_dir) * _game.planet_radius
+	_check("a dash moves the ship further than running", travelled > 0.6)
+
+	# And it shrugs off a hit while it lasts, which is the point of the move.
+	_player.health = _player.max_health
+	_player.take_damage(1)
+	_check("a dash is invulnerable", _player.health == _player.max_health)
+
+	# The HUD chip is tappable, and the touch sticks must not eat that tap.
+	_check(
+		"the dash chip sits on screen",
+		Rect2(Vector2.ZERO, Vector2(1280.0, 720.0)).encloses(Hud.DASH_CHIP_RECT)
+	)
+	_check(
+		"the HUD buttons are reserved for the HUD",
+		TouchSticks.is_reserved(Hud.DASH_CHIP_RECT.get_center())
+		and TouchSticks.is_reserved(Hud.WEAPON_CHIP_RECT.get_center())
+		and not TouchSticks.is_reserved(Vector2(640.0, 640.0))
+	)
+	_player.dash_cooldown_left = 0.0
+	_player.dash_time_left = 0.0
+	_game.get("_hud").emit_signal("dash_requested")
+	_check("the HUD button starts a dash", _player.is_dashing())
+	_player.dash_time_left = 0.0
+	_player.dash_cooldown_left = 0.0
+	_player.reset(Vector3.UP, _game.planet_radius)
+
+
+## Enemies have to walk round a mountain, not into it.
+func _navigation_checks(terrain: Terrain) -> void:
+	var steepest := 0.0
+	var steep_dir := Vector3.UP
+	for i in range(240):
+		var dir := _sample_dir(i, 240)
+		var slope := terrain.slope_at(dir)
+		if slope > steepest:
+			steepest = slope
+			steep_dir = dir
+	_check("there is a mountain to walk round", steepest > terrain.max_walk_slope)
+	var uphill := terrain.gradient_at(steep_dir)
+	if uphill.length_squared() < 0.000001:
+		return
+	uphill = uphill.normalized()
+	var foot := SphereMath.advance_dir(steep_dir, uphill, -1.2 / _game.planet_radius)
+	_clear_enemies()
+	var walker := _spawn_test_enemy(Enemy.Kind.GRUNT, foot)
+	walker.terrain = terrain
+	walker.place(foot)
+	var start_height := terrain.height_at(foot)
+	var start_dir := walker.surface_dir
+	# Drive it straight at the mountain for a second: without steering it would be
+	# pinned against the slope by the movement resolver.
+	for i in range(10):
+		walker.step(0.1, steep_dir)
+	var travelled := start_dir.angle_to(walker.surface_dir) * _game.planet_radius
+	var climbed := terrain.height_at(walker.surface_dir) - start_height
+	_check("an enemy blocked by a mountain still moves", travelled > 0.25)
+	_check("it goes round the mountain instead of up it", climbed < 1.5)
+	_clear_enemies()
+
+
+## Spawn validation: whatever free_dir() hands back has to be a place a body can
+## actually stand, everywhere on the planet - not just mostly.
+func _spawn_checks(terrain: Terrain) -> void:
+	var checked := 0
+	var bad_rock := 0
+	var bad_slope := 0
+	var bad_vector := 0
+	for i in range(240):
+		var wanted := _sample_dir(i, 240)
+		var free := terrain.free_dir(wanted, 0.7)
+		checked += 1
+		if not _is_finite(free) or absf(free.length() - 1.0) > 0.01:
+			bad_vector += 1
+		if terrain.overlaps(free, 0.7):
+			bad_rock += 1
+		if not terrain.walkable_at(free):
+			bad_slope += 1
+	_check("spawn points are valid vectors", bad_vector == 0)
+	_check("spawn points never land inside a rock", bad_rock == 0)
+	_check("spawn points are always on walkable ground", bad_slope == 0)
+	_check("every requested spawn was resolved", checked == 240)
 
 
 ## Deterministic points on the sphere (Fibonacci lattice) for sampling the relief.

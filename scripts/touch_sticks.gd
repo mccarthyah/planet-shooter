@@ -45,6 +45,11 @@ static var move_vector: Vector2 = Vector2.ZERO
 static var aim_vector: Vector2 = Vector2.ZERO
 ## True once a touch screen has been used, so the HUD can swap its hints.
 static var active: bool = false
+## Screen-space rectangles the HUD owns (its chips). A thumb that lands on one of
+## these must reach the HUD's button, not the stick: this widget is the last node
+## in the scene, so it is the first to see a touch and would otherwise swallow
+## every tap on the HUD. The [Hud] publishes its chip rects here when it is ready.
+static var reserved_rects: Array[Rect2] = []
 
 static var _tap_ms: int = -1000000
 
@@ -100,9 +105,20 @@ static func consume_tap() -> bool:
 	return fresh
 
 
+## True when [param point] falls on a HUD button rather than on the play area.
+static func is_reserved(point: Vector2) -> bool:
+	for rect in reserved_rects:
+		if rect.has_point(point):
+			return true
+	return false
+
+
 # --- touch bookkeeping -------------------------------------------------------
 
 func _begin_touch(index: int, point: Vector2) -> void:
+	if is_reserved(point):
+		# That tap belongs to a HUD button - let it through untouched.
+		return
 	var bounds := _bounds()
 	if _left_index == -1 and point.x < bounds.x * 0.5:
 		_left_index = index

@@ -225,6 +225,16 @@ func too_steep_between(from_dir: Vector3, to_dir: Vector3, footprint: float = 0.
 	var run := from_dir.angle_to(to_dir) * radius
 	if run <= 0.0001:
 		return false
+	# Cheap bail-out: where the ground itself climbs at twice the walkable limit,
+	# no amount of hull sampling is going to save the step, and the footprint rings
+	# are the most expensive query in the game. The mountains are exactly where this
+	# fires, which is also where every actor keeps probing.
+	if footprint > 0.01:
+		var travel := SphereMath.project_tangent(to_dir - from_dir, from_dir)
+		if travel.length_squared() > 0.000001:
+			var uphill_now := gradient_at(to_dir).dot(travel.normalized())
+			if uphill_now > max_walk_slope * 2.0:
+				return true
 	var rise := support_height(to_dir, footprint) - support_height(from_dir, footprint)
 	if rise / run > max_walk_slope:
 		return true
@@ -292,6 +302,34 @@ func overlaps(dir: Vector3, body_radius: float = 0.0) -> bool:
 ## Pushes [param dir] out of every rock it is inside and off impassable ground, so
 ## nothing is ever spawned where it cannot be reached.
 func free_dir(dir: Vector3, margin: float = 0.5) -> Vector3:
+	var result := free_of_rocks(dir, margin)
+	if walkable_at(result):
+		return result.normalized()
+	# Standing on a mountain face: walk downhill until the ground is gentle. The
+	# gradient is recomputed each step, because a face that curves is exactly where
+	# a fixed downhill direction would walk off a cliff.
+	for step_index in range(14):
+		var downhill: Vector3 = -gradient_at(result)
+		if downhill.length_squared() < 0.000001:
+			break
+		result = SphereMath.advance_dir(result, downhill.normalized(), 0.05)
+		if walkable_at(result):
+			return free_of_rocks(result, margin)
+	# Still on a face: spiral outwards looking for a spot that is both gentle and
+	# clear. This is the last resort, so spawns never end up inside a mountain.
+	var bearing := SphereMath.tangent_hint(result)
+	for ring in range(1, 7):
+		for side in 10:
+			var turn := TAU * float(side) / 10.0
+			var probe := SphereMath.advance_dir(result, bearing.rotated(result, turn), 0.06 * float(ring))
+			if walkable_at(probe) and not overlaps(probe, margin):
+				return probe
+	return free_of_rocks(result, margin)
+
+
+## Pushes [param dir] out of any rock it is inside, without caring about the
+## slope. Used as the last step of [method free_dir].
+func free_of_rocks(dir: Vector3, margin: float = 0.5) -> Vector3:
 	var result := dir.normalized()
 	for pass_index in range(3):
 		var moved := false
@@ -303,21 +341,10 @@ func free_dir(dir: Vector3, margin: float = 0.5) -> Vector3:
 			var away := SphereMath.project_tangent(result - rock.dir, result)
 			if away.length_squared() < 0.000001:
 				away = SphereMath.tangent_hint(rock.dir)
-			# A hair of extra clearance so the body is never left exactly on the
-			# boundary (which float error would then call "inside").
 			result = SphereMath.advance_dir(result, away.normalized(), (limit - gap + 0.02) / radius)
 			moved = true
 		if not moved:
 			break
-	if walkable_at(result):
-		return result.normalized()
-	# Standing on a mountain face: step downhill until the ground is gentle.
-	var downhill: Vector3 = -gradient_at(result)
-	if downhill.length_squared() > 0.000001:
-		for step_index in range(4):
-			result = SphereMath.advance_dir(result, downhill.normalized(), 0.06)
-			if walkable_at(result):
-				break
 	return result.normalized()
 
 

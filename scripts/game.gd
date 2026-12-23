@@ -181,6 +181,7 @@ func _ready() -> void:
 	_player.died.connect(_on_player_died)
 	_hud.upgrade_chosen.connect(_on_upgrade_chosen)
 	_hud.weapon_cycled.connect(_cycle_weapon)
+	_hud.dash_requested.connect(_request_dash)
 
 	_start_run()
 
@@ -262,6 +263,7 @@ func _refresh_hud() -> void:
 		_player.total_satellites()
 	)
 	_hud.update_progress(_player.level, _player.experience, _player.experience_to_next())
+	_hud.update_dash(_player.can_dash(), _player.dash_cooldown_left)
 	var weapon_index := _player.unlocked_weapons.find(_player.weapon)
 	_hud.update_weapon(
 		_player.weapon_title(),
@@ -845,6 +847,15 @@ func _claim_weapon() -> void:
 		return
 	_player.cycle_weapon()
 	_hud.show_message(Weapons.title(_player.weapon), 1.0)
+
+
+## The dash: a short burst of speed with a window of invulnerability, which is the
+## answer to being surrounded (and to a mountain wall you do not want to skirt).
+## Refused while the run is frozen, dead or between waves of the choice screen.
+func _request_dash() -> void:
+	if _player.is_dead or _game_over or _choosing:
+		return
+	_player.start_dash()
 
 
 ## The HUD's weapon chip (a tap, or Q/E) steps to the next weapon in the bag.
